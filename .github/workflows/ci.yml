@@ -27,7 +27,15 @@ jobs:
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       # The tests run pdflatex, lualatex and xelatex for real, and fontspec finds Libertinus
       # Serif by family name: MacTeX without its GUI apps, plus the fonts as system fonts.
-      - run: brew install --cask mactex-no-gui font-libertinus
+      # In /Library/Fonts: xelatex asks macOS for fonts by name, and on this runner it did not
+      # see them in ~/Library/Fonts (brew's default); lualatex scans the folders itself.
+      - run: brew install --cask mactex-no-gui && brew install --cask --fontdir=/Library/Fonts font-libertinus
+      # Outside Hbar's sandbox: tells a runner without the font from a sandbox that hides it.
+      - name: xelatex finds Libertinus Serif
+        run: |
+          printf '%s\n' '\documentclass{article}\usepackage{fontspec}\setmainfont{Libertinus Serif}\begin{document}x\end{document}' > "$RUNNER_TEMP/font.tex"
+          /Library/TeX/texbin/xelatex -interaction=nonstopmode -halt-on-error -output-directory="$RUNNER_TEMP" "$RUNNER_TEMP/font.tex" | grep -E '^!|cannot be found|Output written' || true
+          test -f "$RUNNER_TEMP/font.pdf"
       - run: swift test -Xswiftc -warnings-as-errors
 
   app:
