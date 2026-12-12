@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotKey = HotKey(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey) { [weak self] in self?.toggle() }
         model.hotKeyFailed = hotKey == nil
         model.loadFonts()
+        model.indexFonts()
         // the login item records the app's folder, and `brew upgrade` deletes it: registering
         // again moves the record to this copy (checked by moving a registered test app)
         if model.opensAtLogin { model.setOpensAtLogin(true) }
@@ -171,7 +172,16 @@ final class Model {
         didSet {
             UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey: "compileOptions")
             if options.texBin != oldValue.texBin { loadFonts(after: .milliseconds(500)) } // the math list comes from it
+            if options.engine != oldValue.engine || options.texBin != oldValue.texBin { indexFonts() }
         }
+    }
+
+    /// lualatex's font index, built in the background before the first render needs it (the
+    /// first build on a fresh TeX Live takes ~15-35 s; HbarCore.indexFonts says why).
+    func indexFonts() {
+        guard options.engine == .lualatex else { return }
+        let texBin = options.texBin
+        Task.detached { try? HbarCore.indexFonts(texBin: texBin) } // a failure shows on the render
     }
     /// "lualatex, 0.58 s" after a successful render, for the settings view.
     var lastRender: String?

@@ -30,6 +30,7 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     guard FileManager.default.isExecutableFile(atPath: sandboxExec) else {
         throw TeXError(summary: "\(sandboxExec) is missing: Hbar does not run TeX unsandboxed", log: "")
     }
+    if options.engine == .lualatex { try indexFonts(texBin: options.texBin) }
 
     let fm = FileManager.default
     // real path: the sandbox matches /private/var/..., not the /var/... symlink
@@ -38,20 +39,36 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     defer { try? fm.removeItem(at: dir) }
     try tex.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
     let home = realPath(fm.homeDirectoryForCurrentUser.path)
+    let p = try runSandboxed(binary, arguments, in: dir, texBin: options.texBin, timeout: timeout)
 
+    let log = (try? Data(contentsOf: dir.appendingPathComponent("eq.log"))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    if p.terminationStatus == 0, let pdf = try? Data(contentsOf: dir.appendingPathComponent("eq.pdf")) {
+        return (pdf, log)
+    }
+    var summary = p.terminationReason == .uncaughtSignal ? "TeX timed out after \(Int(timeout)) s"
+        : errorSummary(log) ?? "\(engine) failed (exit \(p.terminationStatus))"
+    if ([home] + privateRoots).contains(where: { summary.contains($0 + "/") }) {
+        summary += "\nThe sandbox keeps TeX out of your files (/Users, /Volumes), except ~/Library/texmf: put shared .sty and .tex files there"
+    }
+    throw TeXError(summary: summary, log: log)
+}
+
+/// Runs a TeX program under the sandbox in `dir`, stopped (SIGTERM) after `timeout` seconds.
+private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double) throws -> Process {
+    let home = realPath(FileManager.default.homeDirectoryForCurrentUser.path)
     let p = Process()
     p.executableURL = URL(fileURLWithPath: sandboxExec)
     // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
     p.arguments = ["-p", sandboxProfile,
                    "-D", "HOME=\(home)", "-D", "JOB=\(dir.path)",
-                   "-D", "TEXROOT=\(texRoot(binDir: realPath(options.texBin), denied: [home] + privateRoots))",
+                   "-D", "TEXROOT=\(texRoot(binDir: realPath(texBin), denied: [home] + privateRoots))",
                    "-D", "TEXLIVE=\(home)/Library/texlive", "-D", "TEXMF=\(home)/Library/texmf",
                    "-D", "FONTS=\(home)/Library/Fonts",
                    binary.path] + arguments
     p.currentDirectoryURL = dir
     var env = ProcessInfo.processInfo.environment
     // apps launched from Finder do not inherit the shell's PATH; engines call kpsewhich, xdvipdfmx
-    env["PATH"] = options.texBin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
+    env["PATH"] = texBin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
     env["TMPDIR"] = dir.path // helpers such as mktexpk write their temporary files there
     p.environment = env
     p.standardInput = FileHandle.nullDevice
@@ -65,18 +82,54 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
     p.waitUntilExit()
     killer.cancel()
-
-    let log = (try? Data(contentsOf: dir.appendingPathComponent("eq.log"))).map { String(decoding: $0, as: UTF8.self) } ?? ""
-    if p.terminationStatus == 0, let pdf = try? Data(contentsOf: dir.appendingPathComponent("eq.pdf")) {
-        return (pdf, log)
-    }
-    var summary = p.terminationReason == .uncaughtSignal ? "TeX timed out after \(Int(timeout)) s"
-        : errorSummary(log) ?? "\(engine) failed (exit \(p.terminationStatus))"
-    if ([home] + privateRoots).contains(where: { summary.contains($0 + "/") }) {
-        summary += "\nThe sandbox keeps TeX out of your files (/Users, /Volumes), except ~/Library/texmf: put shared .sty and .tex files there"
-    }
-    throw TeXError(summary: summary, log: log)
+    return p
 }
+
+/// lualatex's font index (luaotfload) is built on its first font lookup by name: 14 s with
+/// luaotfload-tool, 35 s inside lualatex on a fresh TeX Live here. A render's timeout killed
+/// it before it was saved, so every later render timed out too. So it is updated once per
+/// process before the first lualatex render, with its own limit (later updates only look for
+/// new fonts, ~1 s). Parallel renders wait on the lock; the outcome is kept, a failure included.
+public func indexFonts(texBin: String) throws {
+    try fontIndex.ensure(texBin)
+}
+
+private final class FontIndex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outcomes: [String: TeXError?] = [:]
+
+    func ensure(_ texBin: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = outcomes[texBin] {
+            if let error = known { throw error }
+            return
+        }
+        let error = update(texBin)
+        outcomes[texBin] = error
+        if let error { throw error }
+    }
+
+    private func update(_ texBin: String) -> TeXError? {
+        let tool = URL(fileURLWithPath: texBin).appendingPathComponent("luaotfload-tool")
+        // without the tool lualatex builds the index itself, as before
+        guard FileManager.default.isExecutableFile(atPath: tool.path) else { return nil }
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: realPath(fm.temporaryDirectory.path)).appendingPathComponent("hbar-\(UUID().uuidString)")
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: dir) }
+            let p = try runSandboxed(tool, ["--update"], in: dir, texBin: texBin, timeout: 120)
+            if p.terminationStatus == 0 { return nil }
+            let what = p.terminationReason == .uncaughtSignal ? "timed out after 120 s" : "failed (exit \(p.terminationStatus))"
+            return TeXError(summary: "lualatex's font index (luaotfload-tool --update) \(what)", log: "")
+        } catch {
+            return TeXError(summary: "lualatex's font index (luaotfload-tool --update): \(error)", log: "")
+        }
+    }
+}
+
+private let fontIndex = FontIndex()
 
 private let sandboxExec = "/usr/bin/sandbox-exec"
 
