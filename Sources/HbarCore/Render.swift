@@ -16,6 +16,10 @@ public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) t
     }
     let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options)
     let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
+    // the preamble can write this line itself (\typeout): 0pt gave a nan MediaBox
+    guard Equation.sizes.contains(classSize) else {
+        throw TeXError(summary: "unexpected class font size \(classSize) pt in the TeX log", log: log)
+    }
     return try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq))
 }
 
@@ -61,7 +65,7 @@ private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, tex
     // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
     p.arguments = ["-p", sandboxProfile,
                    "-D", "HOME=\(home)", "-D", "JOB=\(dir.path)",
-                   "-D", "TEXROOT=\(texRoot(binDir: realPath(texBin), denied: [home] + privateRoots))",
+                   "-D", "TEXROOT=\(texRoot(binDir: realPath(texBin), denied: [home] + privateRoots + [userTempRoot]))",
                    "-D", "TEXLIVE=\(home)/Library/texlive", "-D", "TEXMF=\(home)/Library/texmf",
                    "-D", "FONTS=\(home)/Library/Fonts",
                    binary.path] + arguments
@@ -136,9 +140,13 @@ private let sandboxExec = "/usr/bin/sandbox-exec"
 /// Where people's files live, besides the home folder (other users, /Users/Shared, external drives).
 private let privateRoots = ["/Users", "/Volumes"]
 
+/// Per-user temporary and cache folders of every app (Hbar's dragged equation.pdf too); the job
+/// folder inside is allowed again by a later rule.
+private let userTempRoot = "/private/var/folders"
+
 /// TeX can read any file you can and hide it in the PDF (`\openin`, Lua `io.open`), with or
 /// without shell escape, and an equation reopened from someone's PDF compiles their preamble.
-/// So: no network; under the home folder and `privateRoots`, read only fonts
+/// So: no network; under the home folder, `privateRoots` and `userTempRoot`, read only fonts
 /// and TeX's own trees; write only in the job folder and TeX's user cache (luaotfload,
 /// mktexpk). Later rules win.
 // Mac TeX Live defaults for TEXMFHOME and TEXMFVAR; read them with kpsewhich if someone moves them
@@ -146,7 +154,7 @@ private let sandboxProfile = """
     (version 1)
     (allow default)
     (deny network*)
-    (deny file-read-data (subpath (param "HOME")) \(privateRoots.map { "(subpath \"\($0)\")" }.joined(separator: " ")))
+    (deny file-read-data (subpath (param "HOME")) \((privateRoots + [userTempRoot]).map { "(subpath \"\($0)\")" }.joined(separator: " ")))
     (deny file-write*)
     (allow file-read-data (subpath (param "TEXROOT")) (subpath (param "TEXMF")) (subpath (param "FONTS")))
     (allow file-read-data file-write* (subpath (param "JOB")) (subpath (param "TEXLIVE")))

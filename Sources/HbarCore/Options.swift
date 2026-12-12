@@ -83,6 +83,13 @@ public struct CompileOptions: Codable, Equatable, Sendable {
             if Self.refused.contains(where: { $0.hasPrefix(name) }) {
                 throw TeXError(summary: "extra arguments: \(word) is not allowed (security or output location)", log: "")
             }
+            // a texmf.cnf line beats the environment; openout_any=a would let a reopened preamble
+            // write into ~/Library/texlive (writable for luaotfload), which every TeX run searches first.
+            // cnf syntax: "name[.program] [=] value"
+            let value = word.drop(while: { $0 != "=" }).dropFirst().drop(while: \.isWhitespace)
+            if "cnf-line".hasPrefix(name), value.prefix(while: { !" \t=.".contains($0) }) == "openout_any" {
+                throw TeXError(summary: "extra arguments: \(word) is not allowed (TeX could write outside its folder)", log: "")
+            }
         }
         // ours last: for these flags the last occurrence wins
         var ours = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape"]

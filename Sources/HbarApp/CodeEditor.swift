@@ -35,7 +35,15 @@ struct CodeEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let tv = scroll.documentView as! NSTextView
-        if tv.string != text { tv.string = text } // e.g. an equation reopened from the clipboard
+        // e.g. an equation reopened from the clipboard. Not `tv.string = text`: that leaves the
+        // typing undo stack on the old text, and ⌘Z then raised NSRangeException; this way ⌘Z
+        // brings the old text back
+        guard tv.string != text else { return }
+        let all = NSRange(location: 0, length: (tv.string as NSString).length)
+        tv.breakUndoCoalescing()
+        guard tv.shouldChangeText(in: all, replacementString: text) else { return }
+        tv.textStorage?.replaceCharacters(in: all, with: text)
+        tv.didChangeText()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
@@ -43,7 +51,8 @@ struct CodeEditor: NSViewRepresentable {
         init(text: Binding<String>) { self.text = text }
 
         func textDidChange(_ note: Notification) {
-            guard let tv = note.object as? NSTextView else { return }
+            // equal after updateNSView's replace: writing it would touch the model mid-update
+            guard let tv = note.object as? NSTextView, text.wrappedValue != tv.string else { return }
             text.wrappedValue = tv.string
         }
 

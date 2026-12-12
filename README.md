@@ -31,7 +31,7 @@ open .build/Hbar.app
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
 
-**Reopening someone's equation compiles their preamble.** TeX therefore runs sandboxed: no network, and nothing read under `/Users` or `/Volumes` except fonts and `~/Library/texmf`. A preamble that `\input`s your own files needs them in `~/Library/texmf/tex/latex/`. A reopened preamble is never saved as yours.
+**Reopening someone's equation compiles their preamble.** TeX therefore runs sandboxed: no network, and nothing read under `/Users`, `/Volumes` or the temporary folders (`/private/var/folders`) except fonts, `~/Library/texmf` and TeX's cache `~/Library/texlive`. A preamble that `\input`s your own files needs them in `~/Library/texmf/tex/latex/`. A reopened preamble is never saved as yours.
 
 ## How it works
 

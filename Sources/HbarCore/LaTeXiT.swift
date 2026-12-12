@@ -32,11 +32,12 @@ public enum LaTeXiT {
         while left > 0, let r = pdf.range(of: Data("stream".utf8), in: i..<pdf.endIndex) {
             var start = r.upperBound
             if start < pdf.endIndex, pdf[start] == 13 { start += 1 }
-            guard start < pdf.endIndex, pdf[start] == 10,
-                  let end = pdf.range(of: Data("endstream".utf8), in: start..<pdf.endIndex) else {
+            guard start < pdf.endIndex, pdf[start] == 10 else {
                 i = r.upperBound
                 continue
             }
+            // none after this stream means none after the later ones either
+            guard let end = pdf.range(of: Data("endstream".utf8), in: start..<pdf.endIndex) else { break }
             i = end.upperBound
             let cap = min(streamLimit, left)
             var budget = cap
@@ -52,9 +53,11 @@ public enum LaTeXiT {
     /// The first `<latexit sha1_base64="H">B</latexit>` in `data` whose checksum and body decode.
     static func firstTag(in data: Data) -> Equation? {
         var i = data.startIndex
-        while let o = data.range(of: open, in: i..<data.endIndex) {
-            guard let c = data.range(of: close, in: o.upperBound..<data.endIndex) else { return nil }
-            i = o.upperBound
+        // closer first, then the last opener before it: each byte is read a bounded number of
+        // times (per opener up to the closer, a file of openers took minutes)
+        while let c = data.range(of: close, in: i..<data.endIndex) {
+            defer { i = c.upperBound }
+            guard let o = data.range(of: open, options: .backwards, in: i..<c.lowerBound) else { continue }
             let inner = String(decoding: data[o.upperBound..<c.lowerBound], as: UTF8.self)
             guard let q = inner.range(of: "\">") else { continue }
             if let eq = decode(sha: String(inner[..<q.lowerBound]), b64: String(inner[q.upperBound...])) { return eq }

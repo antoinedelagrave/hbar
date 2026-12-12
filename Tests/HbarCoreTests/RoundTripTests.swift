@@ -67,7 +67,10 @@ let fixture = URL(fileURLWithPath: #filePath)
     // TeX accepts any unambiguous prefix of an option name, so prefixes are refused too
     for bad in ["-shell-escape", "--shell-escape", "-enable-write18", "-output-directory=/tmp", "-jobname x",
                 "-shell-esc", "-output-dir=/tmp", "--job=x", "-",
-                "-cnf-line max_print_line=200", "eq.tex", "'-a"] {
+                "-cnf-line max_print_line=200", "eq.tex", "'-a",
+                // openout_any=a: a reopened preamble could write where every later TeX run looks
+                "-cnf-line=openout_any=a", "--cnf-line=openout_any.pdflatex=a", "'-cnf-line=openout_any a'",
+                "-cnf=openout_any=a", "'-cnf-line=  openout_any = a'"] {
         options.extraArguments = bad
         #expect(throws: TeXError.self, "\(bad)") { try options.arguments() }
     }
@@ -126,6 +129,21 @@ let fixture = URL(fileURLWithPath: #filePath)
     }
     _ = try render(Equation(source: "x", preamble: viaLua("/etc/hosts")), options: lua)
     #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: viaLua(mine)), options: lua) }
+}
+
+/// Nor the per-user temporary and cache folders under /private/var/folders (other apps' files,
+/// the dragged equation.pdf), though the job folder may sit inside them. Needs pdflatex.
+@Test func sandboxKeepsTeXOutOfTemporaryFiles() throws {
+    var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
+    let length = buffer.withUnsafeMutableBufferPointer { b in
+        b.withMemoryRebound(to: CChar.self) { confstr(_CS_DARWIN_USER_CACHE_DIR, $0.baseAddress, $0.count) }
+    }
+    try #require(length > 0)
+    let file = URL(fileURLWithPath: String(decoding: buffer.prefix(length - 1), as: UTF8.self)).appendingPathComponent("hbar-test-\(UUID().uuidString).txt")
+    try "secret\n".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let pre = "\\documentclass{article}\n\\newread\\r \\openin\\r=\(file.path) \\ifeof\\r \\errmessage{unreadable}\\fi\n"
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: pre)) }
 }
 
 /// The sandbox's TeX exception never re-opens home, /Users or /Volumes as a whole.
@@ -195,4 +213,24 @@ let fixture = URL(fileURLWithPath: #filePath)
     options.timeout = 1
     let error = #expect(throws: TeXError.self) { try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options) }
     #expect(error?.summary.contains("timed out") == true)
+}
+
+/// The reader's scans stay linear: a file of tag openers, or of streams without an endstream,
+/// took minutes (each opener or stream searched to the end of the file).
+@Test func readerScansAreLinear() {
+    let opener = Data("<latexit sha1_base64=\"".utf8)
+    let openers = Data("%PDF-1.4\n".utf8) + Data(repeatElement(opener, count: (256 << 10) / opener.count).joined()) + Data("</latexit>".utf8)
+    let streams = Data("%PDF-1.4\n".utf8) + Data(repeatElement(Data("stream\n".utf8), count: (1 << 20) / 7).joined())
+    for pdf in [openers, streams] {
+        let start = ContinuousClock.now
+        #expect(LaTeXiT.equation(inPDF: pdf) == nil)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+}
+
+/// The log line that sets the scale is the preamble's to fake: a reopened preamble claiming
+/// 0pt gave exit 0 and /MediaBox [nan nan inf inf].
+@Test func classSizeIsChecked() {
+    let pre = "\\documentclass[10pt]{article}\n\\typeout{Preview: Fontsize 0pt}\n"
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: pre)) }
 }
