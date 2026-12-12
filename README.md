@@ -2,6 +2,8 @@
 
 Type LaTeX in the menu bar, get a cropped vectorized equation to drag into Keynote, Figma, Word or PowerPoint, and reopen it later to edit. A modern take on [LaTeXiT](https://www.chachatelier.fr/latexit/).
 
+<img alt="In Hbar's settings, lualatex and Libertinus Serif are chosen; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard in Libertinus and dragged back next to the integral" src="assets/demo.gif">
+
 ## Install
 
 Needs macOS 14 or later and a TeX distribution ([MacTeX](https://tug.org/mactex/)). With Homebrew:
@@ -9,7 +11,7 @@ Needs macOS 14 or later and a TeX distribution ([MacTeX](https://tug.org/mactex/
 brew install --cask mactex-no-gui  # if you have no TeX yet
 brew install --cask antoinedelagrave/tap/hbar
 ```
-Then open Hbar from Spotlight like any .app. Its settings can open it at login.
+Then open Hbar from Spotlight like any .app.
 
 Or from source, in a clone of this repository:
 ```bash
@@ -26,14 +28,6 @@ open .build/Hbar.app
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
 - Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
 - Select fonts by name in the settings (⌘,), for both text and math.
-
-### Command line
-The same pipeline, for scripts and agents:
-```bash
-hbar render -o eq.pdf 'E = mc^2'  # --engine, --mode, --size, --preamble FILE; - reads stdin
-hbar source eq.pdf  # prints the LaTeX of an Hbar or LaTeXiT equation
-```
-On failure both print TeX's error line to stderr and exit 1.
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
 
