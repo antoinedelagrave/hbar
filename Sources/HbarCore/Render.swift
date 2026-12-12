@@ -122,7 +122,10 @@ func errorSummary(_ log: String) -> String? {
     // "! message", or "file:line: message" under -file-line-error
     guard let i = lines.firstIndex(where: { $0.hasPrefix("!") || $0.firstMatch(of: /^[^\s:]+:\d+:\s/) != nil })
     else { return nil }
-    return ([lines[i]] + lines[i...].filter { $0.hasPrefix("l.") }.prefix(1)).joined(separator: "\n")
+    // \PackageError and \ClassError put the reason on "(name)  ..." continuation lines
+    let reason = lines[(i + 1)...].prefix { $0.hasPrefix("(") }.map { $0.replacing(/^\([^)]*\)\s*/, with: "") }
+    let message = ([lines[i]] + reason).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+    return ([message] + lines[i...].filter { $0.hasPrefix("l.") }.prefix(1)).joined(separator: "\n")
 }
 
 /// Scales the page and adds the metadata tag by appending an incremental update to TeX's

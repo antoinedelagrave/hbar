@@ -179,6 +179,16 @@ let fixture = URL(fileURLWithPath: #filePath)
     }
 }
 
+/// A package error's reason sits on its "(package)" continuation lines, not on the "!" line;
+/// without them the message read "! Package fontspec Error:" and nothing else.
+@Test func packageErrorsKeepTheirReason() throws {
+    var options = CompileOptions()
+    options.engine = .xelatex
+    options.textFont = "No Such Font"
+    let error = #expect(throws: TeXError.self) { try render(Equation(source: "x"), options: options) }
+    #expect(error?.summary.contains("\"No Such Font\" cannot be found") == true, "\(error?.summary ?? "")")
+}
+
 /// A render that never ends is stopped, not waited for.
 @Test func timeoutStopsTeX() throws {
     var options = CompileOptions()
