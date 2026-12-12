@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds .build/Hbar.app: the menu bar app as a normal macOS app (no Dock icon).
+# Builds .build/Hbar.app: the menu bar app as a normal macOS app, with its Dock icon.
 # The Homebrew formula runs it too. Extra arguments go to `swift build`.
 set -eu
 cd "$(dirname "$0")"
@@ -35,7 +35,6 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<key>CFBundleShortVersionString</key><string>$version</string>
 	<key>CFBundleVersion</key><string>$version</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
-	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

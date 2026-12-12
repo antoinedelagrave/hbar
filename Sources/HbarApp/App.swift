@@ -16,11 +16,21 @@ enum HbarApp {
         withExtendedLifetime(delegate) { app.run() } // NSApplication.delegate is weak
     }
 
-    /// Never shown (accessory app), but key equivalents route through it: without it the
-    /// editors lose ⌘X/⌘C/⌘V/⌘A/⌘Z, and ⌘, does nothing.
+    /// Shown while Hbar is the active app (it has a Dock icon); key equivalents also route
+    /// through it while the panel has the keys: without it the editors lose ⌘X/⌘C/⌘V/⌘A/⌘Z,
+    /// and ⌘, does nothing.
     @MainActor private static func mainMenu(_ delegate: AppDelegate) -> NSMenu {
         let appMenu = NSMenu(title: "Hbar")
+        appMenu.addItem(withTitle: "About Hbar", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.toggleSettings), keyEquivalent: ",").target = delegate
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Hbar", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Hbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
@@ -48,11 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private var host: Host<EditorView>!
-    private var hotKey: HotKey?
 
     func applicationDidFinishLaunching(_: Notification) {
-        // menu bar only; an SPM binary has no Info.plist for LSUIElement
-        NSApp.setActivationPolicy(.accessory)
+        // a Dock icon as well as the menu bar one; the .app's Info.plist says the same
+        NSApp.setActivationPolicy(.regular)
         host = Host(rootView: EditorView(model: model))
         host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
         panel.contentView = host
@@ -69,16 +78,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = menuBarIcon()
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        hotKey = HotKey(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey) { [weak self] in self?.toggle() }
-        model.hotKeyFailed = hotKey == nil
+        model.onHotKey = { [weak self] in self?.toggle() }
+        model.registerHotKey()
         model.loadFonts()
         model.indexFonts()
-        // the login item records the app's folder, and `brew upgrade` deletes it: registering
-        // again moves the record to this copy (checked by moving a registered test app)
-        if model.opensAtLogin { model.setOpensAtLogin(true) }
+        // 0.1 offered "Open at login"; 0.2 dropped it, so take back what it registered (a login
+        // item the user adds in System Settings is not this record and stays)
+        if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() }
     }
 
-    /// Opening Hbar again (Spotlight, Finder) while it runs shows the panel.
+    /// Opening Hbar again (Dock, Spotlight, Finder) while it runs shows the panel.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         if !panel.isVisible { toggle() }
         return false
@@ -101,11 +110,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if panel.isVisible { panel.orderOut(nil); return }
+        if panel.isVisible { hide(); return }
         place()
         panel.makeKeyAndOrderFront(nil)
         // summon then type: put the cursor in the source editor (the first NSTextView)
         panel.makeFirstResponder(firstTextView(in: host))
+    }
+
+    /// A shortcut being recorded stops too: its key monitor would swallow every key press,
+    /// with the panel gone and the old shortcut let go.
+    private func hide() {
+        panel.orderOut(nil)
+        model.recordingShortcut = false
     }
 
     /// ⌘, (and the gear): swap editor and settings inside the same panel.
@@ -126,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.invalidateShadow()
     }
 
-    func windowDidResignKey(_: Notification) { panel.orderOut(nil) } // like a popover: click elsewhere closes
+    func windowDidResignKey(_: Notification) { hide() } // like a popover: click elsewhere closes
 
     private func firstTextView(in view: NSView) -> NSTextView? {
         if let tv = view as? NSTextView { return tv }
@@ -162,8 +178,33 @@ final class Model {
     var preambleIsForeign = false
     var pdf: Data?
     var error: String?
-    /// RegisterEventHotKey refused ⌃⌥⌘L; the status item still opens the panel.
+    /// RegisterEventHotKey refused the shortcut; the status item still opens the panel.
     var hotKeyFailed = false
+    /// The global shortcut that shows and hides the panel; saved, and registered again on change.
+    var shortcut = UserDefaults.standard.data(forKey: "shortcut")
+        .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard {
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut")
+            if !recordingShortcut { registerHotKey() }
+        }
+    }
+    /// A new shortcut is being typed in the settings: the current one is let go meanwhile, or
+    /// pressing it again would close the panel instead of being recorded.
+    var recordingShortcut = false {
+        didSet {
+            guard recordingShortcut != oldValue else { return }
+            if recordingShortcut { hotKey?.unregister(); hotKey = nil } else { registerHotKey() }
+        }
+    }
+    @ObservationIgnored private var hotKey: HotKey?
+    /// What the shortcut does (the app delegate's toggle).
+    @ObservationIgnored var onHotKey: () -> Void = {}
+
+    func registerHotKey() {
+        hotKey?.unregister()
+        hotKey = HotKey(shortcut) { [weak self] in self?.onHotKey() }
+        hotKeyFailed = hotKey == nil
+    }
     /// Where the status item is, in panel coordinates: the arrow points there.
     var arrowX = 230.0
     var showSettings = false
@@ -188,23 +229,6 @@ final class Model {
     /// Read in the background, at launch and when the TeX folder changes; nil until the first read.
     var fonts: FontCatalog?
     private var fontLoad: Task<Void, Never>?
-
-    /// Login items need an app bundle: Hbar.app, not `swift run`.
-    let isAppBundle = Bundle.main.bundleIdentifier != nil
-    var opensAtLogin = SMAppService.mainApp.status == .enabled
-    /// Why the login switch did not take, for the settings view.
-    var loginNote: String?
-
-    func setOpensAtLogin(_ on: Bool) {
-        let service = SMAppService.mainApp
-        do {
-            if on { try service.register() } else { try service.unregister() }
-            loginNote = service.status == .requiresApproval ? "Allow Hbar in System Settings > General > Login Items" : nil
-        } catch {
-            loginNote = error.localizedDescription
-        }
-        opensAtLogin = service.status == .enabled
-    }
 
     /// The delay lets the TeX folder be typed without a rescan per keystroke.
     func loadFonts(after delay: Duration = .zero) {
@@ -373,7 +397,7 @@ struct EditorView: View {
                     .foregroundStyle(Theme.textMuted)
             }
             preview
-            if let error = model.error ?? (model.hotKeyFailed ? "⌃⌥⌘L could not be registered; open Hbar from the menu bar icon" : nil) {
+            if let error = model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
                 Text(error)
                     .font(.custom("Maple Mono", size: 11))
                     .foregroundStyle(Theme.error)
@@ -387,7 +411,6 @@ struct EditorView: View {
                         .rotationEffect(.degrees(showPreamble ? 90 : 0))
                     Text("Preamble")
                     Spacer()
-                    if showPreamble { Text("⌘/ comments lines").font(Theme.hint).foregroundStyle(Theme.textDim) }
                 }
                 .foregroundStyle(Theme.textMuted)
                 .padding(.vertical, 4)
@@ -442,20 +465,11 @@ struct EditorView: View {
                     .keyboardShortcut(openPicker == nil ? .cancelAction : nil)
             }
             section("General")
-            field("Open at login", help: "Starts Hbar in the menu bar when you log in.") {
-                Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
-                        Text(model.opensAtLogin ? "On" : "Off")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textMuted)
-                .disabled(!model.isAppBundle)
+            field("Shortcut", help: "Shows and hides Hbar from any app. Click, then press the new keys, with at least one of ⌘ ⌃ ⌥; Esc cancels.") {
+                ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
             } status: {
-                if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
-                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
+                if model.hotKeyFailed && !model.recordingShortcut {
+                    Text("\(model.shortcut.label) could not be registered; try another").font(Theme.note).foregroundStyle(Theme.error)
                 }
             }
             section("Compilation")
@@ -514,12 +528,12 @@ struct EditorView: View {
             .disabled(!usable || model.fonts == nil)
         } status: {
             if model.fonts == nil {
-                Text("Reading the installed fonts…").font(Theme.note).foregroundStyle(Theme.textMuted)
+                Text("Reading the installed fonts...").font(Theme.note).foregroundStyle(Theme.textMuted)
             } else if !usable {
                 Text("pdflatex ignores these fonts.").font(Theme.note).foregroundStyle(Theme.textMuted)
             }
         }
-        field("Math font", help: "Off: the math font follows the text font when a matching one exists (Libertinus Serif gets Libertinus Math), otherwise the preamble decides. On: pick it yourself; only fonts with an OpenType MATH table can typeset maths, and only those are listed.") {
+        field("Math font", help: "Off: the math font follows the text font when a matching one exists, otherwise the preamble decides. On: pick it yourself. Only fonts with an OpenType MATH table can typeset maths, so only those are listed.") {
             VStack(alignment: .leading, spacing: 4) {
                 Button { model.setSeparateMathFont(!options.separateMathFont) } label: {
                     HStack(spacing: 6) {
@@ -540,7 +554,7 @@ struct EditorView: View {
             .disabled(!usable || model.fonts == nil)
         } status: {
             if !options.separateMathFont && usable && !options.textFont.isEmpty {
-                Text(options.mathFont.isEmpty ? "No matching math font: the preamble decides."
+                Text(options.mathFont.isEmpty ? "No matching math font, i.e. the preamble decides."
                      : "Matched: \(model.fonts?.mathFamily(tex: options.mathFont) ?? options.mathFont)")
                     .font(Theme.note).foregroundStyle(Theme.textMuted)
             }
@@ -593,7 +607,7 @@ struct EditorView: View {
                     .padding(8)
                     .onDrag { model.dragItem() }
             } else {
-                hint("The equation appears here; drag it into your slides")
+                hint("The equation appears here. Drag it into your slides")
             }
         }
         .frame(height: previewHeight)
