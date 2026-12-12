@@ -1,0 +1,59 @@
+import Foundation
+
+/// Raw values are LaTeXiT's `latex_mode_t` (LaTeXiTSharedTypes.h, 2.16.6), stored as `type`.
+public enum Mode: Int, CaseIterable, Sendable {
+    case display = 0, inline = 1, text = 2, align = 4
+}
+
+public struct Equation: Equatable, Sendable {
+    public var source: String
+    /// Everything before `\begin{document}`, `\documentclass` included (LaTeXiT's convention).
+    public var preamble: String
+    public var mode: Mode
+    /// Point size of the output; TeX renders at the class size and `stamp` scales the page.
+    public var fontSize: Double
+
+    /// Font sizes `render` accepts.
+    public static let sizes = 1.0...1000.0
+
+    public init(source: String, preamble: String = Equation.defaultPreamble, mode: Mode = .display, fontSize: Double = 36) {
+        self.source = source
+        self.preamble = preamble
+        self.mode = mode
+        self.fontSize = fontSize
+    }
+
+    public static let defaultPreamble = """
+        \\documentclass[10pt]{article}
+        \\usepackage{amsmath,amssymb}
+
+        """
+
+    /// Object streams off, so `stamp` finds page, resources and trailer in plain text: pdfTeX
+    /// `\pdfobjcompresslevel`, LuaTeX `\pdfvariable objcompresslevel`; XeTeX has neither and is
+    /// handled by an xdvipdfmx flag (CompileOptions). On the first line, so preamble line
+    /// numbers do not shift.
+    static let objectStreamsOff = #"\ifdefined\pdfvariable\pdfvariable objcompresslevel=0 \else\ifdefined\pdfobjcompresslevel\pdfobjcompresslevel=0 \fi\fi "#
+
+    /// preview's tightpage crops to the ink box whatever class the preamble loads, so a
+    /// LaTeXiT preamble (article) works unchanged. The `%` newline ends a trailing comment.
+    /// `fonts` (CompileOptions.fontPreamble) goes after the user's preamble, so it wins.
+    func document(fonts: String = "") -> String {
+        let body = switch mode {
+        case .display: "$\\displaystyle \(source)%\n$"
+        case .inline: "$\(source)%\n$"
+        case .text: "\(source)%\n"
+        // aligned, not align*: align* is \linewidth wide, aligned has its natural width
+        case .align: "$\\displaystyle\\begin{aligned}\(source)%\n\\end{aligned}$"
+        }
+        return Self.objectStreamsOff + preamble + "\n" + fonts + """
+            \\usepackage[active,tightpage]{preview}
+            \\setlength\\PreviewBorder{1pt}
+            \\begin{document}
+            \\begin{preview}\(body)\\end{preview}
+            \\end{document}
+
+            """
+    }
+    var document: String { document() }
+}

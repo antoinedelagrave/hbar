@@ -1,0 +1,219 @@
+import Foundation
+
+public struct TeXError: Error, CustomStringConvertible {
+    /// The log's error line (`! ...`, or `file:line: ...` under -file-line-error) and its
+    /// `l.<n>` line; n counts from the top of the wrapped document.
+    public let summary: String
+    public let log: String
+    public var description: String { summary }
+}
+
+/// Source to a cropped PDF, scaled to `fontSize`, carrying LaTeXiT-compatible metadata.
+public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) throws -> Data {
+    // every front end and every reopened PDF passes here; inf or nan would reach the MediaBox
+    guard Equation.sizes.contains(eq.fontSize) else {
+        throw TeXError(summary: "font size \(eq.fontSize) pt is outside \(Int(Equation.sizes.lowerBound))-\(Int(Equation.sizes.upperBound)) pt", log: "")
+    }
+    let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options)
+    let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
+    return try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq))
+}
+
+func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
+    let arguments = try options.arguments()
+    let engine = options.engine.rawValue
+    let binary = URL(fileURLWithPath: options.texBin).appendingPathComponent(engine)
+    guard FileManager.default.isExecutableFile(atPath: binary.path) else {
+        throw TeXError(summary: "\(engine) not found in \(options.texBin) (install MacTeX, or fix the TeX folder in settings)", log: "")
+    }
+    let timeout = min(max(options.timeout, 1), 120)
+    guard FileManager.default.isExecutableFile(atPath: sandboxExec) else {
+        throw TeXError(summary: "\(sandboxExec) is missing: Hbar does not run TeX unsandboxed", log: "")
+    }
+
+    let fm = FileManager.default
+    // real path: the sandbox matches /private/var/..., not the /var/... symlink
+    let dir = URL(fileURLWithPath: realPath(fm.temporaryDirectory.path)).appendingPathComponent("hbar-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    try tex.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
+    let home = realPath(fm.homeDirectoryForCurrentUser.path)
+
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: sandboxExec)
+    // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
+    p.arguments = ["-p", sandboxProfile,
+                   "-D", "HOME=\(home)", "-D", "JOB=\(dir.path)",
+                   "-D", "TEXROOT=\(texRoot(binDir: realPath(options.texBin), denied: [home] + privateRoots))",
+                   "-D", "TEXLIVE=\(home)/Library/texlive", "-D", "TEXMF=\(home)/Library/texmf",
+                   "-D", "FONTS=\(home)/Library/Fonts",
+                   binary.path] + arguments
+    p.currentDirectoryURL = dir
+    var env = ProcessInfo.processInfo.environment
+    // apps launched from Finder do not inherit the shell's PATH; engines call kpsewhich, xdvipdfmx
+    env["PATH"] = options.texBin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
+    env["TMPDIR"] = dir.path // helpers such as mktexpk write their temporary files there
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    try p.run()
+    let pid = p.processIdentifier
+    // Process starts the engine in its own process group: the group takes helpers (mktexpk, xdvipdfmx) with it
+    let group = getpgid(pid) == pid
+    let killer = DispatchWorkItem { kill(group ? -pid : pid, SIGTERM) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+    p.waitUntilExit()
+    killer.cancel()
+
+    let log = (try? Data(contentsOf: dir.appendingPathComponent("eq.log"))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    if p.terminationStatus == 0, let pdf = try? Data(contentsOf: dir.appendingPathComponent("eq.pdf")) {
+        return (pdf, log)
+    }
+    var summary = p.terminationReason == .uncaughtSignal ? "TeX timed out after \(Int(timeout)) s"
+        : errorSummary(log) ?? "\(engine) failed (exit \(p.terminationStatus))"
+    if ([home] + privateRoots).contains(where: { summary.contains($0 + "/") }) {
+        summary += "\nThe sandbox keeps TeX out of your files (/Users, /Volumes), except ~/Library/texmf: put shared .sty and .tex files there"
+    }
+    throw TeXError(summary: summary, log: log)
+}
+
+private let sandboxExec = "/usr/bin/sandbox-exec"
+
+/// Where people's files live, besides the home folder (other users, /Users/Shared, external drives).
+private let privateRoots = ["/Users", "/Volumes"]
+
+/// TeX can read any file you can and hide it in the PDF (`\openin`, Lua `io.open`), with or
+/// without shell escape, and an equation reopened from someone's PDF compiles their preamble.
+/// So: no network; under the home folder and `privateRoots`, read only fonts
+/// and TeX's own trees; write only in the job folder and TeX's user cache (luaotfload,
+/// mktexpk). Later rules win.
+// Mac TeX Live defaults for TEXMFHOME and TEXMFVAR; read them with kpsewhich if someone moves them
+private let sandboxProfile = """
+    (version 1)
+    (allow default)
+    (deny network*)
+    (deny file-read-data (subpath (param "HOME")) \(privateRoots.map { "(subpath \"\($0)\")" }.joined(separator: " ")))
+    (deny file-write*)
+    (allow file-read-data (subpath (param "TEXROOT")) (subpath (param "TEXMF")) (subpath (param "FONTS")))
+    (allow file-read-data file-write* (subpath (param "JOB")) (subpath (param "TEXLIVE")))
+    (allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper"))
+    """
+
+private func realPath(_ path: String) -> String {
+    guard let p = realpath(path, nil) else { return path }
+    defer { free(p) }
+    return String(cString: p)
+}
+
+/// What the sandbox lets TeX read, for an install under a denied folder: the TeX Live root
+/// for <root>/bin/<arch>, else the binaries' folder alone; never a denied folder or above.
+func texRoot(binDir: String, denied: [String]) -> String {
+    let bin = URL(fileURLWithPath: binDir)
+    let root = bin.deletingLastPathComponent().deletingLastPathComponent().path
+    let slash = { (p: String) in p.hasSuffix("/") ? p : p + "/" }
+    let reopensDenied = { (p: String) in denied.contains { slash($0).hasPrefix(slash(p)) } }
+    let candidates = bin.deletingLastPathComponent().lastPathComponent == "bin" ? [root, binDir] : [binDir]
+    return candidates.first { !reopensDenied($0) } ?? "/var/empty"
+}
+
+func errorSummary(_ log: String) -> String? {
+    let lines = log.components(separatedBy: "\n")
+    // "! message", or "file:line: message" under -file-line-error
+    guard let i = lines.firstIndex(where: { $0.hasPrefix("!") || $0.firstMatch(of: /^[^\s:]+:\d+:\s/) != nil })
+    else { return nil }
+    return ([lines[i]] + lines[i...].filter { $0.hasPrefix("l.") }.prefix(1)).joined(separator: "\n")
+}
+
+/// Scales the page and adds the metadata tag by appending an incremental update to TeX's
+/// PDF. Not by redrawing through Quartz: Quartz re-embeds every font and corrupts some Type 1
+/// fonts (Libertinus). The tag is invisible (3 Tr) Courier text at scale 1e-6
+/// in the page's own content, where LaTeXiT's reader looks (a Tj scan, LatexitEquation.m).
+/// Needs object streams off (Equation.document, CompileOptions.arguments): page, resources and
+/// trailer in plain text.
+// hyperref link rectangles (/Annots) are not scaled; map their /Rect if links ever matter
+func stamp(_ pdf: Data, scale: Double, tag: String) throws -> Data {
+    func fail(_ why: String) -> TeXError { TeXError(summary: "unexpected PDF from TeX: \(why)", log: "") }
+    // Latin-1 maps each byte to one character, so binary font streams survive the round trip
+    guard let text = String(data: pdf, encoding: .isoLatin1) else { throw fail("unreadable") }
+    func object(_ n: String) -> String? {
+        (try? Regex("(?:^|\\s)\(n) 0 obj([\\s\\S]*?)endobj"))
+            .flatMap { text.firstMatch(of: $0) }.flatMap { $0.output[1].substring.map(String.init) }
+    }
+
+    // the page: the only dict with /Type /Page (not /Pages)
+    guard let typeRange = text.firstRange(of: /\/Type\s*\/Page(?!s)/),
+          let header = text[..<typeRange.lowerBound].matches(of: /(\d+) 0 obj/).last,
+          let pageEnd = text[typeRange.upperBound...].firstRange(of: "endobj")
+    else { throw fail("no page") }
+    let pageNum = String(header.output.1)
+    var page = String(text[header.range.upperBound..<pageEnd.lowerBound])
+
+    guard let trailer = text.matches(of: /trailer\s*<<([\s\S]*?)>>\s*startxref\s*(\d+)/).last else {
+        throw fail("compressed xref (object streams on?)")
+    }
+    guard let size = trailer.output.1.firstMatch(of: /\/Size\s+(\d+)/).flatMap({ Int($0.output.1) }) else {
+        throw fail("no /Size")
+    }
+    let (pre, post, font, resources) = (size, size + 1, size + 2, size + 3)
+
+    guard let resRef = page.firstMatch(of: /\/Resources\s+(\d+) 0 R/),
+          var res = object(String(resRef.output.1))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    else { throw fail("no indirect /Resources") }
+    // an indirect /Font dict would get a second /Font key, and readers keep only one of them
+    if res.firstMatch(of: /\/Font\s+\d+\s+\d+\s+R/) != nil { throw fail("indirect /Font") }
+    if let f = res.firstRange(of: /\/Font\s*<</) {
+        res.insert(contentsOf: " /LXTag \(font) 0 R ", at: f.upperBound)
+    } else if res.hasPrefix("<<") {
+        res.insert(contentsOf: " /Font << /LXTag \(font) 0 R >> ", at: res.index(res.startIndex, offsetBy: 2))
+    } else { throw fail("odd /Resources") }
+
+    // xdvipdfmx puts the MediaBox on the parent /Pages node (inherited); copy it onto the page,
+    // where a page's own box wins, so the scaling below has one box to rewrite
+    if page.firstMatch(of: /\/MediaBox/) == nil {
+        guard let parent = page.firstMatch(of: /\/Parent\s+(\d+) 0 R/),
+              let box = object(String(parent.output.1))?.firstMatch(of: /\/MediaBox\s*\[[^\]]*\]/),
+              let open = page.firstRange(of: "<<")
+        else { throw fail("no /MediaBox") }
+        page.insert(contentsOf: String(box.output) + " ", at: open.upperBound)
+    }
+    let numbers = { (s: Substring) in s.split(whereSeparator: \.isWhitespace).compactMap { Double($0) } }
+    guard let media = page.firstMatch(of: /\/MediaBox\s*\[([^\]]*)\]/).map({ numbers($0.output.1) }),
+          media.count == 4 else { throw fail("no /MediaBox") }
+    let (x0, y0) = (media[0], media[1])
+    let f6 = { (v: Double) in String(format: "%.6f", v) }
+    page.replace(/\/(MediaBox|CropBox|BleedBox|TrimBox|ArtBox)\s*\[([^\]]*)\]/) { m in
+        let v = numbers(m.output.2)
+        guard v.count == 4 else { return String(m.output.0) }
+        return "/\(m.output.1) [\(f6((v[0] - x0) * scale)) \(f6((v[1] - y0) * scale)) \(f6((v[2] - x0) * scale)) \(f6((v[3] - y0) * scale))]"
+    }
+    page.replace(/\/Contents\s*(\[([^\]]*)\]|\d+ 0 R)/) { m in
+        "/Contents [\(pre) 0 R \(m.output.2.map(String.init) ?? String(m.output.1)) \(post) 0 R]"
+    }
+    page.replace(resRef.output.0, with: "/Resources \(resources) 0 R")
+
+    let height = (media[3] - y0) * scale
+    let objects: [(Int, String)] = [
+        (pre, stream("q \(f6(scale)) 0 0 \(f6(scale)) \(f6(-x0 * scale)) \(f6(-y0 * scale)) cm\n")),
+        (post, stream("Q\nBT 3 Tr /LXTag 1 Tf 0.000001 0 0 0.000001 0 \(f6(height)) Tm (\(tag)) Tj ET\n")),
+        (font, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"),
+        (resources, res),
+        (Int(pageNum)!, page.trimmingCharacters(in: .whitespacesAndNewlines)),
+    ]
+    var out = pdf
+    out.append(Data("\n".utf8))
+    var xref = "xref\n"
+    for (n, body) in objects {
+        xref += "\(n) 1\n" + String(format: "%010d 00000 n \n", out.count)
+        out.append("\(n) 0 obj\n\(body)\nendobj\n".data(using: .isoLatin1)!)
+    }
+    var dict = String(trailer.output.1)
+    dict.replace(/\/(Size|Prev)\s+\d+/, with: "")
+    let xrefAt = out.count
+    out.append(Data("\(xref)trailer\n<< \(dict) /Size \(size + 4) /Prev \(trailer.output.2) >>\nstartxref\n\(xrefAt)\n%%EOF\n".utf8))
+    return out
+}
+
+private func stream(_ content: String) -> String {
+    "<< /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
+}

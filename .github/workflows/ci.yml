@@ -1,0 +1,42 @@
+name: ci
+
+# The gate for main: the ruleset requires "build + test" and "app (Xcode 26)" (job names below).
+# build + test: compile first, warnings as errors, so a broken build fails before the slow TeX install.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: build + test
+    # macOS only: the app links AppKit and Carbon, the core runs TeX under sandbox-exec.
+    # Xcode 27, the toolchain the code is developed with.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift build --build-tests -Xswiftc -warnings-as-errors
+      # The tests run pdflatex, lualatex and xelatex for real, and fontspec finds Libertinus
+      # Serif by family name: MacTeX without its GUI apps, plus the fonts as system fonts.
+      - run: brew install --cask mactex-no-gui font-libertinus
+      - run: swift test -Xswiftc -warnings-as-errors
+
+  app:
+    name: app (Xcode 26)
+    # What `brew install --cask hbar` runs on the user's Mac, with whatever Swift they have:
+    # here the default Xcode of macos-26 (26.6), older than the one the code is written with.
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./make-app.sh
+      - run: codesign --verify --strict .build/Hbar.app && .build/Hbar.app/Contents/Helpers/hbar --version

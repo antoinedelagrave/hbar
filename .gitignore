@@ -1,0 +1,9 @@
+.DS_Store
+# research scripts stay local; the tests read the fixtures
+/experiments/*
+!/experiments/fixtures/
+/.build
+/.swiftpm
+__pycache__/
+# internal working notes, not published
+/docs/DESIGN.md

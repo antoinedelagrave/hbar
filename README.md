@@ -1,0 +1,61 @@
+# Hbar
+
+Type LaTeX in the menu bar, get a cropped vectorized equation to drag into Keynote, Figma, Word or PowerPoint, and reopen it later to edit. A modern take on [LaTeXiT](https://www.chachatelier.fr/latexit/).
+
+## Install
+
+Needs macOS 14 or later and a TeX distribution ([MacTeX](https://tug.org/mactex/)). With Homebrew:
+```bash
+brew install --cask mactex-no-gui  # if you have no TeX yet
+brew install --cask antoinedelagrave/tap/hbar
+```
+Then open Hbar from Spotlight like any .app. Its settings can open it at login.
+
+Or from source, in a clone of this repository:
+```bash
+./make-app.sh  # builds .build/Hbar.app and the hbar command in .build/release/
+open .build/Hbar.app
+```
+
+## Usage
+
+### Menu bar app
+- Open it with ⌃⌥⌘L, the menu bar icon or Spotlight, the cursor already in the editor.
+- Type LaTeX and watch the preview follow, in display, inline, text or align mode, at the size you pick.
+- Drag the equation into your slides, or copy it with ⇧⌘C.
+- Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
+- Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
+- Select fonts by name in the settings (⌘,), for both text and math.
+
+### Command line
+The same pipeline, for scripts and agents:
+```bash
+hbar render -o eq.pdf 'E = mc^2'  # --engine, --mode, --size, --preamble FILE; - reads stdin
+hbar source eq.pdf  # prints the LaTeX of an Hbar or LaTeXiT equation
+```
+On failure both print TeX's error line to stderr and exit 1.
+
+**Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
+
+**Reopening someone's equation compiles their preamble.** TeX therefore runs sandboxed: no network, and nothing read under `/Users` or `/Volumes` except fonts and `~/Library/texmf`. A preamble that `\input`s your own files needs them in `~/Library/texmf/tex/latex/`. A reopened preamble is never saved as yours.
+
+## How it works
+
+`HbarCore` wraps the source in your preamble and the `preview` package, which crops the page to the ink, and runs the engine under `sandbox-exec`. It then appends an incremental update to TeX's PDF: the page scaled to the chosen size, and the source as invisible text in LaTeXiT's format. TeX's own bytes are never rewritten, because a Quartz redraw corrupted embedded fonts. Reading scans a PDF for that text, within fixed limits, since pasted PDFs are untrusted. The app and the `hbar` command are thin layers over this library.
+
+## Development
+```bash
+swift test  # round trips under every engine, the sandbox, hostile PDFs
+swift build -Xswiftc -warnings-as-errors
+```
+The tests run the real engines, so they need MacTeX and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
+
+## To do
+
+- Choose a white or a transparent background for the PDF (today it is always transparent).
+- Embed a local LLM that fixes syntax errors in a pasted LaTeX expression.
+- Port to Ubuntu and Arch Linux. The core imports CryptoKit and sandboxes TeX with `sandbox-exec`, both macOS-only; the app is AppKit.
+
+## Acknowledgements
+
+- [LaTeXiT](https://www.chachatelier.fr/latexit/) by Pierre Chatelier: the equation format Hbar reads and writes, so equations move between the two.

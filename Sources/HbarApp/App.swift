@@ -1,0 +1,661 @@
+import AppKit
+import Carbon.HIToolbox
+import HbarCore
+import ServiceManagement
+import SwiftUI
+
+/// AppKit entry rather than a SwiftUI App: an App needs a Scene, and its placeholder Settings
+/// scene opened as a blank window at launch.
+@main
+enum HbarApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.mainMenu = mainMenu(delegate)
+        withExtendedLifetime(delegate) { app.run() } // NSApplication.delegate is weak
+    }
+
+    /// Never shown (accessory app), but key equivalents route through it: without it the
+    /// editors lose ⌘X/⌘C/⌘V/⌘A/⌘Z, and ⌘, does nothing.
+    @MainActor private static func mainMenu(_ delegate: AppDelegate) -> NSMenu {
+        let appMenu = NSMenu(title: "Hbar")
+        appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.toggleSettings), keyEquivalent: ",").target = delegate
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Toggle Comment", action: #selector(NSTextView.hbarToggleComment(_:)), keyEquivalent: "/")
+        let menu = NSMenu()
+        for sub in [appMenu, edit] { // slot 0 is the application menu
+            let item = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
+            item.submenu = sub
+            menu.addItem(item)
+        }
+        return menu
+    }
+}
+
+/// NSStatusItem + a borderless panel rather than MenuBarExtra (no public way to open its window
+/// from code, which the global hotkey needs) or NSPopover (it animates every resize with the
+/// content already at its final size, so the content slid).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let model = Model()
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    private var host: Host<EditorView>!
+    private var hotKey: HotKey?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        // menu bar only; an SPM binary has no Info.plist for LSUIElement
+        NSApp.setActivationPolicy(.accessory)
+        host = Host(rootView: EditorView(model: model))
+        host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
+        panel.contentView = host
+        panel.delegate = self
+        panel.level = .statusBar
+        // takes keystrokes without activating the app (a status item click is not granted
+        // activation), so it must not hide while the app is inactive either
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear // the SwiftUI root draws the rounded background
+        panel.hasShadow = true
+        panel.appearance = NSAppearance(named: .aqua) // light theme: keep native controls light too
+
+        item.button?.image = menuBarIcon()
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        hotKey = HotKey(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey | cmdKey) { [weak self] in self?.toggle() }
+        model.hotKeyFailed = hotKey == nil
+        model.loadFonts()
+        // the login item records the app's folder, and `brew upgrade` deletes it: registering
+        // again moves the record to this copy (checked by moving a registered test app)
+        if model.opensAtLogin { model.setOpensAtLogin(true) }
+    }
+
+    /// Opening Hbar again (Spotlight, Finder) while it runs shows the panel.
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        if !panel.isVisible { toggle() }
+        return false
+    }
+
+    /// The bar centres the image box, and the box includes the subscript's depth, which put
+    /// i hbar d 1.2 pt above centre (box 15.63 pt, their ink centre 6.64 pt from the top).
+    /// Empty space on top centres them instead; 2.35 pt computed, 3.35 measured in the bar.
+    private func menuBarIcon() -> NSImage? {
+        guard let url = Bundle.module.url(forResource: "MenuBarIcon", withExtension: "pdf"),
+              let pdf = NSImage(contentsOf: url) else { return nil }
+        let pad = 3.35
+        let icon = NSImage(size: NSSize(width: pdf.size.width, height: pdf.size.height + pad))
+        icon.lockFocus()
+        pdf.draw(in: NSRect(origin: .zero, size: pdf.size))
+        icon.unlockFocus()
+        icon.isTemplate = true
+        icon.accessibilityDescription = "Hbar"
+        return icon
+    }
+
+    @objc func toggle() {
+        if panel.isVisible { panel.orderOut(nil); return }
+        place()
+        panel.makeKeyAndOrderFront(nil)
+        // summon then type: put the cursor in the source editor (the first NSTextView)
+        panel.makeFirstResponder(firstTextView(in: host))
+    }
+
+    /// ⌘, (and the gear): swap editor and settings inside the same panel.
+    @objc func toggleSettings() {
+        model.showSettings.toggle()
+        if !panel.isVisible { toggle() }
+    }
+
+    /// Under the status item, arrow tip at the bar, top edge fixed, so a taller panel grows
+    /// downward; no animation.
+    private func place() {
+        guard let button = item.button, let bar = button.window, let screen = (bar.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let anchor = bar.convertToScreen(button.convert(button.bounds, to: nil))
+        let size = host.fittingSize
+        let x = min(max(anchor.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
+        if model.arrowX != anchor.midX - x { model.arrowX = anchor.midX - x } // only on change: it re-lays out
+        panel.setFrame(NSRect(x: x, y: anchor.minY - 1 - size.height, width: size.width, height: size.height), display: true)
+        panel.invalidateShadow()
+    }
+
+    func windowDidResignKey(_: Notification) { panel.orderOut(nil) } // like a popover: click elsewhere closes
+
+    private func firstTextView(in view: NSView) -> NSTextView? {
+        if let tv = view as? NSTextView { return tv }
+        return view.subviews.lazy.compactMap(firstTextView).first
+    }
+}
+
+/// Borderless windows refuse key status by default; the editors need it.
+final class Panel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// Reports SwiftUI ideal-size changes (preamble shown, error line) so the panel can re-fit.
+final class Host<Content: View>: NSHostingView<Content> {
+    var onResize: () -> Void = {}
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onResize()
+    }
+}
+
+@MainActor @Observable
+final class Model {
+    var source = ""
+    var mode = Mode.display
+    var fontSize = 36.0
+    /// The preamble in the editor. Saved as the user's own unless it came from a reopened PDF.
+    var preamble = Model.savedPreamble {
+        didSet { if !preambleIsForeign { UserDefaults.standard.set(preamble, forKey: "preamble") } }
+    }
+    /// The preamble is someone else's (a reopened PDF): shown and compiled, never saved over
+    /// the user's own, even after edits, until "Use mine".
+    var preambleIsForeign = false
+    var pdf: Data?
+    var error: String?
+    /// RegisterEventHotKey refused ⌃⌥⌘L; the status item still opens the panel.
+    var hotKeyFailed = false
+    /// Where the status item is, in panel coordinates: the arrow points there.
+    var arrowX = 230.0
+    var showSettings = false
+    var options = UserDefaults.standard.data(forKey: "compileOptions")
+        .flatMap { try? JSONDecoder().decode(CompileOptions.self, from: $0) } ?? CompileOptions() {
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey: "compileOptions")
+            if options.texBin != oldValue.texBin { loadFonts(after: .milliseconds(500)) } // the math list comes from it
+        }
+    }
+    /// "lualatex, 0.58 s" after a successful render, for the settings view.
+    var lastRender: String?
+    /// Read in the background, at launch and when the TeX folder changes; nil until the first read.
+    var fonts: FontCatalog?
+    private var fontLoad: Task<Void, Never>?
+
+    /// Login items need an app bundle: Hbar.app, not `swift run`.
+    let isAppBundle = Bundle.main.bundleIdentifier != nil
+    var opensAtLogin = SMAppService.mainApp.status == .enabled
+    /// Why the login switch did not take, for the settings view.
+    var loginNote: String?
+
+    func setOpensAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if on { try service.register() } else { try service.unregister() }
+            loginNote = service.status == .requiresApproval ? "Allow Hbar in System Settings > General > Login Items" : nil
+        } catch {
+            loginNote = error.localizedDescription
+        }
+        opensAtLogin = service.status == .enabled
+    }
+
+    /// The delay lets the TeX folder be typed without a rescan per keystroke.
+    func loadFonts(after delay: Duration = .zero) {
+        fontLoad?.cancel()
+        let texBin = options.texBin
+        fontLoad = Task {
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            let catalog = await Task.detached { FontCatalog.load(texBin: texBin) }.value
+            if !Task.isCancelled { fonts = catalog }
+        }
+    }
+
+    /// Text font; unless the math font is chosen separately, the math font follows it (the
+    /// matching math family, or the preamble's when there is none).
+    func chooseTextFont(_ family: String) {
+        options.textFont = family
+        if !options.separateMathFont { options.mathFont = matchedMathFont }
+    }
+
+    func setSeparateMathFont(_ on: Bool) {
+        options.separateMathFont = on
+        if !on { options.mathFont = matchedMathFont }
+    }
+
+    var matchedMathFont: String {
+        guard let fonts, let family = CompileOptions.mathPartner(of: options.textFont, among: fonts.math.map(\.family))
+        else { return "" }
+        return fonts.math.first { $0.family == family }!.tex
+    }
+
+    var equation: Equation { Equation(source: source, preamble: preamble, mode: mode, fontSize: fontSize) }
+
+    /// What a render depends on: changing either re-renders. pdflatex cannot take fonts by
+    /// name, so the app leaves them out there (the settings say so) rather than failing.
+    struct Job: Equatable { let equation: Equation; let options: CompileOptions }
+    var job: Job {
+        var o = options
+        if o.engine == .pdflatex { (o.textFont, o.mathFont) = ("", "") }
+        o.separateMathFont = false // UI state: toggling it alone must not re-render
+        return Job(equation: equation, options: o)
+    }
+
+    /// Called from .task(id: job): SwiftUI cancels it when the job changes, which is the debounce.
+    func render(_ job: Job) async {
+        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; return }
+        guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+        let start = Date()
+        let result = await Task.detached { Result { try HbarCore.render(job.equation, options: job.options) } }.value
+        guard !Task.isCancelled else { return }
+        switch result {
+        case .success(let data):
+            pdf = data; error = nil
+            lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
+        case .failure(let e): error = "\(e)"
+        }
+    }
+
+    func copy() {
+        guard let pdf else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(pdf, forType: .pdf)
+    }
+
+    /// Reopen an equation from a PDF (pasted from Keynote, dropped from Finder). `load` and the
+    /// scan run off the main thread: the data is untrusted and can be large.
+    func open(_ load: @escaping @Sendable () -> Data?) async {
+        let eq = await Task.detached { load().flatMap { LaTeXiT.equation(inPDF: $0) } }.value
+        guard let eq else { error = "no equation found in that PDF"; return }
+        if eq.preamble != preamble {
+            // before the assignment, so its didSet does not save it
+            preambleIsForeign = eq.preamble != Model.savedPreamble
+            preamble = eq.preamble
+        }
+        (source, mode, fontSize) = (eq.source, eq.mode, eq.fontSize)
+    }
+
+    /// Back to the user's saved preamble after a reopened one.
+    func useOwnPreamble() {
+        preambleIsForeign = false
+        preamble = Model.savedPreamble
+    }
+
+    private static var savedPreamble: String { UserDefaults.standard.string(forKey: "preamble") ?? Equation.defaultPreamble }
+
+    /// A dropped file's bytes: local files only (a web URL would be a blocking download), at
+    /// most 64 MB.
+    nonisolated static func readDropped(_ url: URL) -> Data? {
+        guard url.isFileURL, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 64 << 20
+        else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// A file to drag out: Keynote and Finder take a PDF file more reliably than raw data.
+    func dragItem() -> NSItemProvider {
+        guard let pdf else { return NSItemProvider() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("equation.pdf")
+        try? pdf.write(to: url)
+        return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+    }
+}
+
+struct EditorView: View {
+    @Bindable var model: Model
+    @State private var showPreamble = false
+    /// Which font list is open ("text", "math"), so only one is and Esc closes it.
+    @State private var openPicker: String?
+    /// Settings whose "?" help is expanded.
+    @State private var shownHelp: Set<String> = []
+    /// Box heights, dragged by their grips and remembered.
+    @AppStorage("sourceHeight") private var sourceHeight = 150.0
+    @AppStorage("previewHeight") private var previewHeight = 170.0
+    @AppStorage("preambleHeight") private var preambleHeight = 180.0
+
+    var body: some View {
+        Group {
+            if model.showSettings { settings } else { editor }
+        }
+        .padding(12)
+        .padding(.top, Bubble.arrowHeight)
+        .frame(width: 560)
+        .font(Theme.ui)
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        .background(Theme.frame, in: Bubble(arrowX: model.arrowX))
+        .overlay(Bubble(arrowX: model.arrowX, inset: 0.25).stroke(Theme.textDim.opacity(0.5), lineWidth: 0.5))
+        // no animations, background included (so outermost): the panel resizes in one step, and
+        // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
+        .transaction { $0.animation = nil }
+        .task(id: model.job) { await model.render(model.job) }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first, url.isFileURL else { return false }
+            Task { await model.open { Model.readDropped(url) } }
+            return true
+        }
+    }
+
+    /// The hint says what the mode does, so the four buttons are not cryptic; the example sits
+    /// on its own line so wrapping never splits it.
+    private var modeHint: String {
+        switch model.mode {
+        case .display: "Display: an equation on its own line,\nfull-size fractions, limits above and below\n\\sum_n \\frac{1}{n^2}"
+        case .inline: "Inline: maths inside a sentence,\nsmall fractions, limits on the side\n\\sum_n \\frac{1}{n^2}"
+        case .text: "Text: words, with $...$ around the maths\nThe energy is $E = mc^2$."
+        case .align: "Align: several lines, split by \\\\ and aligned at &\na &= b \\\\ c &= d"
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CodeEditor(text: $model.source)
+                .overlay { if model.source.isEmpty { hint(modeHint) } }
+                .card()
+                .frame(height: sourceHeight)
+                .overlay(alignment: .bottom) { ResizeGrip(height: $sourceHeight) }
+            HStack {
+                HStack(spacing: 2) {
+                    ForEach(Mode.allCases, id: \.self) { mode in
+                        Button(String(describing: mode)) { model.mode = mode }
+                            .buttonStyle(Chip(selected: model.mode == mode))
+                    }
+                }
+                .padding(2)
+                .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
+                Spacer()
+                Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
+                    .foregroundStyle(Theme.textMuted)
+            }
+            preview
+            if let error = model.error ?? (model.hotKeyFailed ? "⌃⌥⌘L could not be registered; open Hbar from the menu bar icon" : nil) {
+                Text(error)
+                    .font(.custom("Maple Mono", size: 11))
+                    .foregroundStyle(Theme.error)
+                    .textSelection(.enabled)
+            }
+            // the whole row toggles, not only the chevron
+            Button { showPreamble.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showPreamble ? 90 : 0))
+                    Text("Preamble")
+                    Spacer()
+                    if showPreamble { Text("⌘/ comments lines").font(Theme.hint).foregroundStyle(Theme.textDim) }
+                }
+                .foregroundStyle(Theme.textMuted)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if model.preambleIsForeign {
+                HStack {
+                    Text("Preamble from the reopened equation, not saved as yours")
+                        .font(Theme.note).foregroundStyle(Theme.textMuted)
+                    Spacer()
+                    Button("Use mine", action: model.useOwnPreamble).buttonStyle(Chip(selected: true))
+                }
+            }
+            if showPreamble {
+                CodeEditor(text: $model.preamble)
+                    .card()
+                    .frame(height: preambleHeight)
+                    .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
+            }
+            HStack {
+                Button("Copy PDF", action: model.copy)
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(model.pdf == nil)
+                Button("Open from Clipboard") {
+                    let data = NSPasteboard.general.data(forType: .pdf)
+                    Task { await model.open { data } }
+                }
+                Spacer()
+                Button { model.showSettings = true } label: { Image(systemName: "gearshape") }
+                    .help("Compilation settings (⌘,)")
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(Chip(selected: true))
+        }
+    }
+
+    private static let engineHelp: [Engine: String] = [
+        .pdflatex: "pdflatex: fastest. Classic TeX fonts and Type 1 font packages (libertinus, newtx); cannot use fonts by name.",
+        .lualatex: "lualatex: OpenType and system fonts through fontspec and unicode-math.",
+        .xelatex: "xelatex: OpenType and system fonts through fontspec and unicode-math.",
+    ]
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Settings").foregroundStyle(Theme.textMuted)
+                Spacer()
+                Button("Done") { model.showSettings = false }
+                    .buttonStyle(Chip(selected: true))
+                    // while a font list is open, Esc closes the list, not the settings
+                    .keyboardShortcut(openPicker == nil ? .cancelAction : nil)
+            }
+            section("General")
+            field("Open at login", help: "Starts Hbar in the menu bar when you log in.") {
+                Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
+                        Text(model.opensAtLogin ? "On" : "Off")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textMuted)
+                .disabled(!model.isAppBundle)
+            } status: {
+                if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
+                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
+                }
+            }
+            section("Compilation")
+            field("Engine", help: Self.engineHelp[model.options.engine]) {
+                HStack(spacing: 2) {
+                    ForEach(Engine.allCases, id: \.self) { engine in
+                        Button(engine.rawValue) { model.options.engine = engine }
+                            .buttonStyle(Chip(selected: model.options.engine == engine))
+                    }
+                }
+                .padding(2)
+                .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
+            } status: { EmptyView() }
+            field("TeX folder", help: "Where the engines live. MacTeX installs them in /Library/TeX/texbin.") {
+                TextField("/Library/TeX/texbin", text: $model.options.texBin).modifier(Input())
+            } status: { EmptyView() }
+            field("Arguments", help: "Extra options for TeX, e.g. -file-line-error. Placed before Hbar's own flags, which always win, so shell escape stays off. Values as -option=value.") {
+                TextField("-file-line-error", text: $model.options.extraArguments).modifier(Input())
+            } status: {
+                if let refusal = argumentsRefusal { Text(refusal).font(Theme.note).foregroundStyle(Theme.error) }
+            }
+            field("Timeout", help: "A render that takes longer is stopped.") {
+                Stepper("\(Int(model.options.timeout)) s", value: $model.options.timeout, in: 1...120)
+            } status: { EmptyView() }
+            section("Fonts")
+            fontFields
+            HStack(alignment: .top) {
+                if let error = model.error {
+                    Text(error).font(Theme.note).foregroundStyle(Theme.error).textSelection(.enabled)
+                } else if let last = model.lastRender {
+                    Text("Last render: \(last)").font(Theme.note).foregroundStyle(Theme.textMuted)
+                }
+                Spacer()
+                Button("Reset") { model.options = CompileOptions() }
+                    .buttonStyle(Chip(selected: true))
+                    .disabled(model.options == CompileOptions())
+            }
+        }
+    }
+
+    private var argumentsRefusal: String? {
+        do { _ = try model.options.arguments(); return nil } catch { return "\(error)" }
+    }
+
+    @ViewBuilder private var fontFields: some View {
+        let options = model.options
+        let usable = options.engine != .pdflatex
+        field("Text font", help: "Any font installed on this Mac, by family name. Needs lualatex or xelatex. \"From the preamble\" adds nothing.") {
+            HStack {
+                FontPicker(title: options.textFont.isEmpty ? "From the preamble" : options.textFont,
+                           choices: model.fonts?.text ?? [], allowTyped: true, open: $openPicker, id: "text") { model.chooseTextFont($0) }
+                if !options.textFont.isEmpty && openPicker != "text" {
+                    Text("Aa Bb 123").font(.custom(options.textFont, size: 15)).foregroundStyle(Theme.textMuted)
+                }
+            }
+            .disabled(!usable || model.fonts == nil)
+        } status: {
+            if model.fonts == nil {
+                Text("Reading the installed fonts…").font(Theme.note).foregroundStyle(Theme.textMuted)
+            } else if !usable {
+                Text("pdflatex ignores these fonts.").font(Theme.note).foregroundStyle(Theme.textMuted)
+            }
+        }
+        field("Math font", help: "Off: the math font follows the text font when a matching one exists (Libertinus Serif gets Libertinus Math), otherwise the preamble decides. On: pick it yourself; only fonts with an OpenType MATH table can typeset maths, and only those are listed.") {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { model.setSeparateMathFont(!options.separateMathFont) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: options.separateMathFont ? "checkmark.square.fill" : "square")
+                        Text("Choose separately")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textMuted)
+                if options.separateMathFont {
+                    FontPicker(title: model.fonts?.mathFamily(tex: options.mathFont) ?? (options.mathFont.isEmpty ? "From the preamble" : options.mathFont),
+                               choices: model.fonts?.math.map(\.family) ?? [], open: $openPicker, id: "math") { family in
+                        model.options.mathFont = family.isEmpty ? "" : model.fonts?.math.first { $0.family == family }?.tex ?? ""
+                    }
+                }
+            }
+            .disabled(!usable || model.fonts == nil)
+        } status: {
+            if !options.separateMathFont && usable && !options.textFont.isEmpty {
+                Text(options.mathFont.isEmpty ? "No matching math font: the preamble decides."
+                     : "Matched: \(model.fonts?.mathFamily(tex: options.mathFont) ?? options.mathFont)")
+                    .font(Theme.note).foregroundStyle(Theme.textMuted)
+            }
+        }
+    }
+
+    /// Section title with a hairline: groups the settings without boxes.
+    private func section(_ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title.uppercased()).font(Theme.note).tracking(1).foregroundStyle(Theme.textDim)
+            Rectangle().fill(Theme.textDim.opacity(0.35)).frame(height: 0.5)
+        }
+        .padding(.top, 6)
+    }
+
+    /// Label with a "?" that reveals the help; the status (warnings, refusals) always shows.
+    private func field(_ label: String, help: String?, @ViewBuilder control: () -> some View,
+                       @ViewBuilder status: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(spacing: 4) {
+                Text(label).foregroundStyle(Theme.textMuted)
+                if help != nil {
+                    Button { shownHelp.formSymmetricDifference([label]) } label: {
+                        Image(systemName: shownHelp.contains(label) ? "questionmark.circle.fill" : "questionmark.circle")
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    .buttonStyle(.plain)
+                    .help("What is this?")
+                }
+            }
+            .frame(width: 110, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                control()
+                status().fixedSize(horizontal: false, vertical: true)
+                if let help, shownHelp.contains(label) {
+                    Text(help).font(Theme.hint).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var preview: some View {
+        // a light card: black ink on a transparent PDF needs it
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(Theme.card)
+            if let pdf = model.pdf, let image = NSImage(data: pdf) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(8)
+                    .onDrag { model.dragItem() }
+            } else {
+                hint("The equation appears here; drag it into your slides")
+            }
+        }
+        .frame(height: previewHeight)
+        .overlay(alignment: .bottom) { ResizeGrip(height: $previewHeight) }
+    }
+
+    private func hint(_ s: String) -> some View {
+        Text(s).font(Theme.hint).foregroundStyle(Theme.textDim)
+            .multilineTextAlignment(.center).padding(.horizontal, 16).allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    /// Editor on the theme's card colour.
+    func card() -> some View {
+        padding(4).background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// A one-line text field in the theme: card background, Maple Mono.
+struct Input: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .font(.custom("Maple Mono", size: 12))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+/// Buttons in the theme's font: native ones ignore SwiftUI's font. Selected = card, else flat.
+struct Chip: ButtonStyle {
+    let selected: Bool
+    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, selected: selected) }
+
+    private struct Label: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .foregroundStyle(selected ? Theme.text : Theme.textMuted)
+                .background(selected ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+/// Rounded rectangle with an arrow on top pointing at the status item, like a popover's.
+struct Bubble: Shape {
+    static let arrowHeight = 9.0
+    var arrowX: Double
+    var inset = 0.0
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let (top, radius, half) = (r.minY + Self.arrowHeight, 10.0, 10.0)
+        let x = min(max(arrowX, r.minX + radius + half), r.maxX - radius - half)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + radius, y: top))
+        p.addLine(to: CGPoint(x: x - half, y: top))
+        p.addQuadCurve(to: CGPoint(x: x, y: r.minY), control: CGPoint(x: x - 3, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: x + half, y: top), control: CGPoint(x: x + 3, y: r.minY))
+        p.addArc(tangent1End: CGPoint(x: r.maxX, y: top), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: top), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: top), tangent2End: CGPoint(x: r.maxX, y: top), radius: radius)
+        p.closeSubpath()
+        return p
+    }
+}

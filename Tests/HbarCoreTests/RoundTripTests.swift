@@ -1,0 +1,188 @@
+import Foundation
+@testable import HbarCore
+import Testing
+
+let fixture = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("experiments/fixtures/latexit-2.16.6.pdf")
+
+@Test func readsLaTeXiTExport() throws {
+    let eq = try #require(LaTeXiT.equation(inPDF: Data(contentsOf: fixture)))
+    #expect(eq.source == "\\mathcal{P} = \\tau_x\\mathcal{K}")
+    #expect(eq.mode == .align)
+    #expect(eq.fontSize == 36)
+    #expect(eq.preamble.contains("\\usepackage{libertinus}"))
+}
+
+/// The value proposition: what we render, we (and LaTeXiT) can reopen. Needs pdflatex.
+@Test func renderRoundTrips() throws {
+    let eq = Equation(source: "G(\\omega) = \\frac{1}{\\omega - H_0 - \\Sigma(\\omega)} % comment", mode: .inline, fontSize: 24)
+    #expect(LaTeXiT.equation(inPDF: try render(eq)) == eq)
+}
+
+/// Same round trip under every engine, the OpenType ones with fontspec: each must give
+/// `stamp` an uncompressed PDF. Needs a full TeX Live.
+@Test(arguments: Engine.allCases) func roundTripsUnderEveryEngine(engine: Engine) throws {
+    var options = CompileOptions()
+    options.engine = engine
+    let preamble = engine == .pdflatex ? Equation.defaultPreamble
+        : "\\documentclass[10pt]{article}\n\\usepackage{amsmath}\n\\usepackage{fontspec}\n\\setmainfont{Libertinus Serif}\n"
+    let eq = Equation(source: "Energy $E = mc^2$", preamble: preamble, mode: .text)
+    #expect(LaTeXiT.equation(inPDF: try render(eq, options: options)) == eq)
+}
+
+/// Chosen fonts really land in the PDF under both fontspec engines, a TeX Live math font by
+/// file name; pdflatex and TeX specials are refused. Needs a full TeX Live.
+@Test(arguments: [Engine.lualatex, .xelatex]) func chosenFontsAreUsed(engine: Engine) throws {
+    var options = CompileOptions()
+    options.engine = engine
+    options.textFont = "Libertinus Serif"
+    options.mathFont = "latinmodern-math.otf"
+    let pdf = try render(Equation(source: "Energy $E = mc^2$", mode: .text), options: options)
+    let text = String(decoding: pdf, as: Unicode.ASCII.self)
+    #expect(text.contains("LibertinusSerif-Regular"))
+    #expect(text.contains("LatinModernMath-Regular"))
+}
+
+@Test func fontOptionsAreChecked() throws {
+    var options = CompileOptions()
+    #expect(try options.fontPreamble() == "")
+    options.textFont = "Libertinus Serif"
+    #expect(throws: TeXError.self) { try options.fontPreamble() } // pdflatex
+    options.engine = .lualatex
+    #expect(try options.fontPreamble() == "\\usepackage{fontspec}\n\\setmainfont{Libertinus Serif}\n")
+    options.textFont = "Evil}\\input{/etc/passwd"
+    #expect(throws: TeXError.self) { try options.fontPreamble() }
+    let math = ["Libertinus Math", "STIX Math", "STIX Two Math", "Fira Math", "Garamond-Math", "KpMath"]
+    #expect(CompileOptions.mathPartner(of: "Libertinus Serif", among: math) == "Libertinus Math")
+    #expect(CompileOptions.mathPartner(of: "STIX Two Text", among: math) == "STIX Two Math")
+    #expect(CompileOptions.mathPartner(of: "Fira Sans", among: math) == "Fira Math")
+    #expect(CompileOptions.mathPartner(of: "Firanova", among: math) == nil)
+    #expect(CompileOptions.mathPartner(of: "Avenir Next", among: math) == nil)
+}
+
+/// Extra arguments cannot turn shell escape back on or move the output; ours come last.
+@Test func extraArgumentsAreChecked() throws {
+    var options = CompileOptions()
+    // TeX accepts any unambiguous prefix of an option name, so prefixes are refused too
+    for bad in ["-shell-escape", "--shell-escape", "-enable-write18", "-output-directory=/tmp", "-jobname x",
+                "-shell-esc", "-output-dir=/tmp", "--job=x", "-",
+                "-cnf-line max_print_line=200", "eq.tex", "'-a"] {
+        options.extraArguments = bad
+        #expect(throws: TeXError.self, "\(bad)") { try options.arguments() }
+    }
+    // and the allowed ones really work: TeX takes -option=value and runs
+    options.extraArguments = #"-file-line-error "-cnf-line=max_print_line=200""#
+    let args = try options.arguments()
+    #expect(args.prefix(2) == ["-file-line-error", "-cnf-line=max_print_line=200"])
+    #expect(args.suffix(2) == ["-no-shell-escape", "eq.tex"])
+    _ = try render(Equation(source: "x"), options: options)
+}
+
+/// stamp appends to TeX's PDF and never rewrites it: redrawing through Quartz re-embedded the
+/// fonts and broke Libertinus. Needs pdflatex.
+@Test func stampKeepsTeXBytes() throws {
+    let (tex, _) = try compile(Equation(source: "x").document, options: CompileOptions())
+    #expect(try stamp(tex, scale: 3.6, tag: "t").prefix(tex.count) == tex)
+}
+
+/// ⌘/ round-trips, leaves blank lines alone, and a commented preamble line really is dropped
+/// by TeX (an unknown package would fail the render). Needs pdflatex.
+@Test func commentToggle() throws {
+    let pre = "\\documentclass{article}\n\n  \\usepackage{nonexistentpkg}"
+    let toggled = LaTeXSyntax.toggleComment(pre)
+    #expect(toggled == "% \\documentclass{article}\n\n%   \\usepackage{nonexistentpkg}")
+    #expect(LaTeXSyntax.toggleComment(toggled) == pre)
+    let line = LaTeXSyntax.toggleComment("  \\usepackage{nonexistentpkg}")
+    #expect(throws: (any Error).self) { try render(Equation(source: "x", preamble: "\\documentclass{article}\n" + "  \\usepackage{nonexistentpkg}")) }
+    _ = try render(Equation(source: "x", preamble: "\\documentclass{article}\n" + line))
+}
+
+/// \% is a percent sign, not a comment; \\% is a line break then a comment.
+@Test func commentHighlighting() {
+    let comments = { (s: String) in
+        LaTeXSyntax.tokens(in: s).filter { $0.kind == .comment }.map { (s as NSString).substring(with: $0.range) }
+    }
+    #expect(comments("50\\% off % note") == ["% note"])
+    #expect(comments("a \\\\% b") == ["% b"])
+    #expect(comments("% whole line\nx") == ["% whole line"])
+}
+
+/// A reopened equation compiles someone else's preamble: TeX must not read the user's files,
+/// through TeX (\openin) or Lua (io.open), while files outside /Users stay readable (the
+/// control: the same preamble on /etc/hosts renders). Needs pdflatex and lualatex.
+@Test func sandboxKeepsTeXOutOfUserFiles() throws {
+    let mine = #filePath // under /Users
+    let tex = { (path: String) in
+        "\\documentclass{article}\n\\newread\\r \\openin\\r=\(path) \\ifeof\\r \\errmessage{unreadable}\\fi\n"
+    }
+    _ = try render(Equation(source: "x", preamble: tex("/etc/hosts")))
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: tex(mine))) }
+
+    var lua = CompileOptions()
+    lua.engine = .lualatex
+    let viaLua = { (path: String) in
+        "\\documentclass{article}\n\\directlua{if not io.open(\"\(path)\") then error(\"unreadable\") end}\n"
+    }
+    _ = try render(Equation(source: "x", preamble: viaLua("/etc/hosts")), options: lua)
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: viaLua(mine)), options: lua) }
+}
+
+/// The sandbox's TeX exception never re-opens home, /Users or /Volumes as a whole.
+@Test func texRootStaysNarrow() {
+    let denied = ["/Users/a", "/Users", "/Volumes"]
+    #expect(texRoot(binDir: "/usr/local/texlive/2026/bin/universal-darwin", denied: denied) == "/usr/local/texlive/2026")
+    #expect(texRoot(binDir: "/Users/a/texlive/2026/bin/arm", denied: denied) == "/Users/a/texlive/2026")
+    #expect(texRoot(binDir: "/Users/a/bin/arm", denied: denied) == "/Users/a/bin/arm")
+    #expect(texRoot(binDir: "/Volumes/bin/arm", denied: denied) == "/Volumes/bin/arm")
+    #expect(texRoot(binDir: "/Users/a", denied: denied) == "/var/empty")
+    #expect(texRoot(binDir: "/", denied: denied) == "/var/empty")
+}
+
+/// Pasted and dropped PDFs are untrusted: a 1.2 MB file of streams that inflate to 60 MB each
+/// took 40 s and 1.3 GB before the limits. Each stream now stops at 16 MB and the scan at
+/// 128 MB: a real tag behind three such streams is found, and missed once the total is spent.
+@Test func hostilePDFIsBounded() throws {
+    let bomb = LaTeXiT.deflate(Data(count: 60 << 20))
+    let stream = { (body: Data) in Data("<< /Filter /FlateDecode >>\nstream\n".utf8) + body + Data("\nendstream\n".utf8) }
+    let tag = stream(LaTeXiT.deflate(Data(try LaTeXiT.tag(for: Equation(source: "x")).utf8)))
+    let pdf = Data("%PDF-1.4\n".utf8) + stream(bomb) + stream(bomb) + stream(bomb) + tag
+    #expect(LaTeXiT.equation(inPDF: pdf)?.source == "x")
+    #expect(LaTeXiT.equation(inPDF: pdf, totalLimit: 32 << 20) == nil)
+
+    let start = ContinuousClock.now
+    #expect(LaTeXiT.equation(inPDF: Data("%PDF-1.4\n".utf8) + (1...20).map { _ in stream(bomb) }.reduce(Data(), +)) == nil)
+    #expect(ContinuousClock.now - start < .seconds(5))
+}
+
+/// Sizes are checked where every front end and reopened PDF meets: render. A reopened size
+/// that is not a number falls back to 36, an infinite one is clamped.
+@Test func sizesAreChecked() throws {
+    for size in [Double.infinity, .nan, 0, -5, 5000] {
+        #expect(throws: TeXError.self, "\(size)") { try render(Equation(source: "x", fontSize: size)) }
+    }
+    let reopened = { (size: Double) in
+        LaTeXiT.equation(inPDF: Data(try LaTeXiT.tag(for: Equation(source: "x", fontSize: size)).utf8))?.fontSize
+    }
+    #expect(try reopened(.nan) == 36)
+    #expect(try reopened(.infinity) == Equation.sizes.upperBound)
+}
+
+/// The error line reaches the user with or without -file-line-error, which drops the "!".
+@Test func errorsAreSummarised() throws {
+    for extra in ["", "-file-line-error"] {
+        var options = CompileOptions()
+        options.extraArguments = extra
+        let error = #expect(throws: TeXError.self, "\(extra)") { try render(Equation(source: "\\foo"), options: options) }
+        #expect(error?.summary.contains("Undefined control sequence") == true, "\(extra)")
+        #expect(error?.summary.contains("\nl.") == true, "\(extra)")
+    }
+}
+
+/// A render that never ends is stopped, not waited for.
+@Test func timeoutStopsTeX() throws {
+    var options = CompileOptions()
+    options.timeout = 1
+    let error = #expect(throws: TeXError.self) { try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options) }
+    #expect(error?.summary.contains("timed out") == true)
+}
