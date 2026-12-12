@@ -27,15 +27,21 @@ jobs:
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       # The tests run pdflatex, lualatex and xelatex for real, and fontspec finds Libertinus
       # Serif by family name: MacTeX without its GUI apps, plus the fonts as system fonts.
-      # In /Library/Fonts: xelatex asks macOS for fonts by name, and on this runner it did not
-      # see them in ~/Library/Fonts (brew's default); lualatex scans the folders itself.
       - run: brew install --cask mactex-no-gui && brew install --cask --fontdir=/Library/Fonts font-libertinus
-      # Outside Hbar's sandbox: tells a runner without the font from a sandbox that hides it.
+      # xelatex asks macOS for fonts by name (lualatex scans the folders itself), and macOS
+      # registers newly copied fonts a moment later: run right after the install, xelatex found
+      # them in 2 runs out of 3. So wait until it does (up to a minute). Outside Hbar's sandbox,
+      # so a runner without the font and a sandbox that hides it fail at different steps.
       - name: xelatex finds Libertinus Serif
         run: |
           printf '%s\n' '\documentclass{article}\usepackage{fontspec}\setmainfont{Libertinus Serif}\begin{document}x\end{document}' > "$RUNNER_TEMP/font.tex"
-          /Library/TeX/texbin/xelatex -interaction=nonstopmode -halt-on-error -output-directory="$RUNNER_TEMP" "$RUNNER_TEMP/font.tex" | grep -E '^!|cannot be found|Output written' || true
-          test -f "$RUNNER_TEMP/font.pdf"
+          for i in $(seq 30); do
+            if /Library/TeX/texbin/xelatex -interaction=nonstopmode -halt-on-error -output-directory="$RUNNER_TEMP" "$RUNNER_TEMP/font.tex" > "$RUNNER_TEMP/font.out"; then
+              echo "found after $i attempt(s)"; exit 0
+            fi
+            sleep 2
+          done
+          grep -E '^!|cannot be found' "$RUNNER_TEMP/font.out"; exit 1
       - run: swift test -Xswiftc -warnings-as-errors
 
   app:
