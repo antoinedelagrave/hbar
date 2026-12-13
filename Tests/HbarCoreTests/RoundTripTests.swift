@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 @testable import HbarCore
 import Testing
@@ -233,4 +234,39 @@ let fixture = URL(fileURLWithPath: #filePath)
 @Test func classSizeIsChecked() {
     let pre = "\\documentclass[10pt]{article}\n\\typeout{Preview: Fontsize 0pt}\n"
     #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: pre)) }
+}
+
+/// The page corner is outside the ink (PreviewBorder): it shows the background, or nothing.
+@Test func backgroundFillsThePage() throws {
+    /// RGBA bytes of the page, 8 pixels per point, row by row.
+    func pixels(_ background: RGB?) throws -> [UInt8] {
+        let pdf = try render(Equation(source: "x", background: background))
+        let page = try #require(CGPDFDocument(CGDataProvider(data: pdf as CFData)!)?.page(at: 1))
+        let box = page.getBoxRect(.mediaBox)
+        let (w, h) = (Int(box.width * 8), Int(box.height * 8))
+        let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.scaleBy(x: 8, y: 8)
+        ctx.drawPDFPage(page)
+        return Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: w * h * 4))
+    }
+    #expect(try Array(pixels(nil).prefix(4)) == [0, 0, 0, 0])
+    let orange = try pixels(RGB(red: 1, green: 0.5, blue: 0))
+    #expect(orange[0] == 255 && abs(Int(orange[1]) - 128) <= 2 && orange[2] == 0 && orange[3] == 255)
+    // the fill sits inside q/Q: TeX's ink stays black, it does not take the fill colour
+    #expect(stride(from: 0, to: orange.count, by: 4).map { orange[$0] }.min()! < 40)
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", background: RGB(red: .nan, green: 0, blue: 0))) }
+}
+
+/// A preamble writes into the PDF that stamp parses (\pdfobj, uncompressed for stamp): a fake
+/// page numbered past Int crashed the app, a fake "trailer" became the update's trailer.
+@Test func stampIgnoresPreambleObjects() throws {
+    let page = "\\documentclass[10pt]{article}\n\\immediate\\pdfobj{<< >>}\\edef\\fakeres{\\the\\pdflastobj}\n"
+        + "\\immediate\\pdfobj{(99999999999999999999 0 obj << /Type /Page /Resources \\fakeres\\space 0 R /MediaBox [0 0 1 1] >> endobj)}\n"
+    #expect(throws: TeXError.self) { try render(Equation(source: "x", preamble: page)) }
+
+    let trailer = "\\documentclass[10pt]{article}\n\\immediate\\pdfobj{(trailer<< trailer<<)}\n"
+    let (tex, _) = try compile(Equation(source: "x", preamble: trailer).document, options: CompileOptions())
+    let update = String(decoding: try stamp(tex, scale: 1, tag: "t").dropFirst(tex.count), as: UTF8.self)
+    #expect(update.ranges(of: "trailer").count == 1)
 }

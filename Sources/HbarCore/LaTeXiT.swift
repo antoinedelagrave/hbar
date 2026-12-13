@@ -7,11 +7,12 @@ import zlib
 ///   B = base64(u32 big-endian length || zlib(binary plist)),  H = base64(sha1(B))
 public enum LaTeXiT {
     public static func tag(for eq: Equation) throws -> String {
-        // Keys LaTeXiT reads back (LatexitEquation.m); colours fixed until we support colour.
+        // Keys LaTeXiT reads back (LatexitEquation.m); ink colour fixed until we support it. A
+        // transparent page says white, as LaTeXiT's own transparent exports do (experiments/fixtures).
         let plist: [String: Any] = [
             "source": eq.source, "preamble": eq.preamble, "type": String(eq.mode.rawValue),
             "magnification": eq.fontSize, "baseline": 0.0, "title": "",
-            "color": "0.000000 0.000000 0.000000 1.000000", "bkColor": "1.000000 1.000000 1.000000 1.000000",
+            "color": "0.000000 0.000000 0.000000 1.000000", "bkColor": (eq.background ?? .white).components + " 1.000000",
             "version": "hbar \(version)",
         ]
         let body = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)

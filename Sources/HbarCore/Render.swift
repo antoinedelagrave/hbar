@@ -14,13 +14,16 @@ public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) t
     guard Equation.sizes.contains(eq.fontSize) else {
         throw TeXError(summary: "font size \(eq.fontSize) pt is outside \(Int(Equation.sizes.lowerBound))-\(Int(Equation.sizes.upperBound)) pt", log: "")
     }
+    if let b = eq.background, ![b.red, b.green, b.blue].allSatisfy((0...1).contains) {
+        throw TeXError(summary: "background colour \(b.components) is outside 0-1", log: "")
+    }
     let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options)
     let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
     // the preamble can write this line itself (\typeout): 0pt gave a nan MediaBox
     guard Equation.sizes.contains(classSize) else {
         throw TeXError(summary: "unexpected class font size \(classSize) pt in the TeX log", log: log)
     }
-    return try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq))
+    return try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq), background: eq.background)
 }
 
 func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
@@ -193,10 +196,12 @@ func errorSummary(_ log: String) -> String? {
 /// PDF. Not by redrawing through Quartz: Quartz re-embeds every font and corrupts some Type 1
 /// fonts (Libertinus). The tag is invisible (3 Tr) Courier text at scale 1e-6
 /// in the page's own content, where LaTeXiT's reader looks (a Tj scan, LatexitEquation.m).
+/// A `background` fills the page before TeX's content, as LaTeXiT's export draws it
+/// (LaTeXProcessor.m:2202).
 /// Needs object streams off (Equation.document, CompileOptions.arguments): page, resources and
 /// trailer in plain text.
 // hyperref link rectangles (/Annots) are not scaled; map their /Rect if links ever matter
-func stamp(_ pdf: Data, scale: Double, tag: String) throws -> Data {
+func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) throws -> Data {
     func fail(_ why: String) -> TeXError { TeXError(summary: "unexpected PDF from TeX: \(why)", log: "") }
     // Latin-1 maps each byte to one character, so binary font streams survive the round trip
     guard let text = String(data: pdf, encoding: .isoLatin1) else { throw fail("unreadable") }
@@ -208,12 +213,15 @@ func stamp(_ pdf: Data, scale: Double, tag: String) throws -> Data {
     // the page: the only dict with /Type /Page (not /Pages)
     guard let typeRange = text.firstRange(of: /\/Type\s*\/Page(?!s)/),
           let header = text[..<typeRange.lowerBound].matches(of: /(\d+) 0 obj/).last,
+          let pageNum = Int(header.output.1), // a preamble's \pdfobj can fake a page with any number
           let pageEnd = text[typeRange.upperBound...].firstRange(of: "endobj")
     else { throw fail("no page") }
-    let pageNum = String(header.output.1)
     var page = String(text[header.range.upperBound..<pageEnd.lowerBound])
 
-    guard let trailer = text.matches(of: /trailer\s*<<([\s\S]*?)>>\s*startxref\s*(\d+)/).last else {
+    // TeX's trailer is the file's last "trailer"; a preamble's \pdfobj can write the word earlier
+    guard let last = text.range(of: "trailer", options: .backwards),
+          let trailer = text[last.lowerBound...].prefixMatch(of: /trailer\s*<<([\s\S]*?)>>\s*startxref\s*(\d+)/)
+    else {
         throw fail("compressed xref (object streams on?)")
     }
     guard let size = trailer.output.1.firstMatch(of: /\/Size\s+(\d+)/).flatMap({ Int($0.output.1) }) else {
@@ -257,12 +265,14 @@ func stamp(_ pdf: Data, scale: Double, tag: String) throws -> Data {
     page.replace(resRef.output.0, with: "/Resources \(resources) 0 R")
 
     let height = (media[3] - y0) * scale
+    // own q/Q: TeX's content starts from the default state, black fill included
+    let fill = background.map { "q \($0.components) rg 0 0 \(f6((media[2] - x0) * scale)) \(f6(height)) re f Q\n" } ?? ""
     let objects: [(Int, String)] = [
-        (pre, stream("q \(f6(scale)) 0 0 \(f6(scale)) \(f6(-x0 * scale)) \(f6(-y0 * scale)) cm\n")),
+        (pre, stream(fill + "q \(f6(scale)) 0 0 \(f6(scale)) \(f6(-x0 * scale)) \(f6(-y0 * scale)) cm\n")),
         (post, stream("Q\nBT 3 Tr /LXTag 1 Tf 0.000001 0 0 0.000001 0 \(f6(height)) Tm (\(tag)) Tj ET\n")),
         (font, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"),
         (resources, res),
-        (Int(pageNum)!, page.trimmingCharacters(in: .whitespacesAndNewlines)),
+        (pageNum, page.trimmingCharacters(in: .whitespacesAndNewlines)),
     ]
     var out = pdf
     out.append(Data("\n".utf8))

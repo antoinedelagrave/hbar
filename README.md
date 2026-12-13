@@ -23,7 +23,7 @@ open .build/Hbar.app
 
 ### Menu bar app
 - Open it with ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight, the cursor already in the editor.
-- Type LaTeX and watch the preview follow, in display, inline, text or align mode, at the size you pick.
+- Type LaTeX and watch the preview follow, in display, inline, text or align mode, at the size you pick, on a transparent, white or coloured background.
 - Drag the equation into your slides, or copy it with ⇧⌘C.
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
 - Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
@@ -46,7 +46,6 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ## To do
 
-- Choose a white or a transparent background for the PDF (today it is always transparent).
 - Embed a local LLM that fixes syntax errors in a pasted LaTeX expression.
 - Port to Ubuntu and Arch Linux. The core imports CryptoKit and sandboxes TeX with `sandbox-exec`, both macOS-only; the app is AppKit.
 

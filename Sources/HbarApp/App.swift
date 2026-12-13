@@ -74,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.backgroundColor = .clear // the SwiftUI root draws the rounded background
         panel.hasShadow = true
         panel.appearance = NSAppearance(named: .aqua) // light theme: keep native controls light too
+        // the background's colour panel (ColourPanel): shown while Hbar is inactive (the panel
+        // does not activate it), and it closes ours too when it loses the keys
+        let colours = NSColorPanel.shared
+        colours.hidesOnDeactivate = false
+        colours.delegate = self
 
         item.button?.image = menuBarIcon()
         item.button?.target = self
@@ -121,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// with the panel gone and the old shortcut let go.
     private func hide() {
         panel.orderOut(nil)
+        NSColorPanel.shared.orderOut(nil)
         model.recordingShortcut = false
     }
 
@@ -142,7 +148,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.invalidateShadow()
     }
 
-    func windowDidResignKey(_: Notification) { hide() } // like a popover: click elsewhere closes
+    func windowDidResignKey(_: Notification) {
+        // like a popover: a click elsewhere closes it. The colour panel is not elsewhere;
+        // the next key window is only known after this call
+        DispatchQueue.main.async { [self] in
+            if !panel.isKeyWindow && !NSColorPanel.shared.isKeyWindow { hide() }
+        }
+    }
 
     private func firstTextView(in view: NSView) -> NSTextView? {
         if let tv = view as? NSTextView { return tv }
@@ -176,6 +188,15 @@ final class Model {
     /// The preamble is someone else's (a reopened PDF): shown and compiled, never saved over
     /// the user's own, even after edits, until "Use mine".
     var preambleIsForeign = false
+    /// The page behind every equation: transparent, or `backgroundColour`. Both kept across
+    /// launches; reopening an equation leaves them alone (Equation.background says why).
+    var backgroundIsColour = UserDefaults.standard.bool(forKey: "backgroundIsColour") {
+        didSet { UserDefaults.standard.set(backgroundIsColour, forKey: "backgroundIsColour") }
+    }
+    var backgroundColour = UserDefaults.standard.data(forKey: "backgroundColour")
+        .flatMap { try? JSONDecoder().decode(RGB.self, from: $0) } ?? .white {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(backgroundColour), forKey: "backgroundColour") }
+    }
     var pdf: Data?
     var error: String?
     /// RegisterEventHotKey refused the shortcut; the status item still opens the panel.
@@ -259,7 +280,9 @@ final class Model {
         return fonts.math.first { $0.family == family }!.tex
     }
 
-    var equation: Equation { Equation(source: source, preamble: preamble, mode: mode, fontSize: fontSize) }
+    var equation: Equation {
+        Equation(source: source, preamble: preamble, mode: mode, fontSize: fontSize, background: backgroundIsColour ? backgroundColour : nil)
+    }
 
     /// What a render depends on: changing either re-renders. pdflatex cannot take fonts by
     /// name, so the app leaves them out there (the settings say so) rather than failing.
@@ -296,7 +319,14 @@ final class Model {
     /// scan run off the main thread: the data is untrusted and can be large.
     func open(_ load: @escaping @Sendable () -> Data?) async {
         let eq = await Task.detached { load().flatMap { LaTeXiT.equation(inPDF: $0) } }.value
-        guard let eq else { error = "no equation found in that PDF"; return }
+        guard let eq else {
+            // for 5 s, then whatever showed before (a render error stays valid: no render ran)
+            let (message, before) = ("no equation found in that PDF", error)
+            error = message
+            try? await Task.sleep(for: .seconds(5))
+            if error == message { error = before }
+            return
+        }
         if eq.preamble != preamble {
             // before the assignment, so its didSet does not save it
             preambleIsForeign = eq.preamble != Model.savedPreamble
@@ -393,6 +423,7 @@ struct EditorView: View {
                 .padding(2)
                 .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
                 Spacer()
+                backgroundPicker
                 Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
                     .foregroundStyle(Theme.textMuted)
             }
@@ -594,6 +625,34 @@ struct EditorView: View {
                 }
             }
         }
+    }
+
+    /// Transparent, or a colour shown as a swatch; the colour chip opens the system colour panel.
+    private var backgroundPicker: some View {
+        HStack(spacing: 2) {
+            Button("transparent") {
+                model.backgroundIsColour = false
+                NSColorPanel.shared.orderOut(nil)
+            }
+            .buttonStyle(Chip(selected: !model.backgroundIsColour))
+            Button {
+                model.backgroundIsColour = true
+                ColourPanel.shared.show(model.backgroundColour) { [model] in model.backgroundColour = $0 }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("colour")
+                    let c = model.backgroundColour
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(.sRGB, red: c.red, green: c.green, blue: c.blue))
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.textDim, lineWidth: 0.5)) // white on the card
+                        .frame(width: 11, height: 11)
+                }
+            }
+            .buttonStyle(Chip(selected: model.backgroundIsColour))
+            .help("Click to choose the colour")
+        }
+        .padding(2)
+        .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
     }
 
     private var preview: some View {
