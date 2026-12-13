@@ -1,6 +1,6 @@
 # Hbar
 
-Type LaTeX in the menu bar, get a cropped vectorized equation to drag into Keynote, Figma, Word or PowerPoint, and reopen it later to edit. A modern take on [LaTeXiT](https://www.chachatelier.fr/latexit/).
+Write LaTeX in the menu bar with a custom preamble and efficient font handling. Get a vectorized equation to drag and drop into Keynote, Word or PowerPoint.
 
 <img alt="In Hbar's settings, lualatex and Libertinus Serif are chosen; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard in Libertinus and dragged back next to the integral" src="assets/demo.gif">
 
@@ -11,9 +11,7 @@ Needs macOS 14 or later and a TeX distribution ([MacTeX](https://tug.org/mactex/
 brew install --cask mactex-no-gui  # if you have no TeX yet
 brew install --cask antoinedelagrave/tap/hbar
 ```
-Then open Hbar from Spotlight like any .app.
-
-Or from source, in a clone of this repository:
+Then open Hbar from Spotlight like any .app. Or, build it from source, in a clone of this repository:
 ```bash
 ./make-app.sh  # builds .build/Hbar.app and the hbar command in .build/release/
 open .build/Hbar.app
@@ -47,7 +45,10 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 ## To do
 
 - Embed a local LLM that fixes syntax errors in a pasted LaTeX expression.
-- Port to Ubuntu and Arch Linux. The core imports CryptoKit and sandboxes TeX with `sandbox-exec`, both macOS-only; the app is AppKit.
+- Performance study.
+- Change settings' section formatting.
+- Port to Ubuntu and Arch Linux.
+- 
 
 ## Acknowledgements
 
