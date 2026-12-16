@@ -44,16 +44,25 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ## To do
 
-- Embed a local LLM that fixes syntax errors in a pasted LaTeX expression.
-- Clear button + Equation history.
-- Export to png/image format (see wether metadata can be carried with png).
-- Review project's identity for more generality.
+### Frontend
+
 - Light/dark modes (switch with OS mode).
 - Review design conventions (macOS).
 - "Open from clipboard" button must be at the top.
-- Performance study.
 - Change settings' section formatting.
+- Change font to be native MacOS 27 UI font. Make sure the italic follows.
+
+### Backend
+
+- Embed a local LLM (most likely llama) that fixes syntax errors in a pasted LaTeX expression.
+- Clear button + Equation history.
+- Export to png/image format (see wether metadata can be carried with png).
+- Review project's identity for more generality. E.g. change the logo to be more
+  mathematical to make it relatable to mathematicians.
+- Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
+  parse the font library.
 - Port to Ubuntu and Arch Linux.
+- Put back the "open at login" option in settings.
 
 ## Acknowledgements
 
