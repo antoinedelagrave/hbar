@@ -64,6 +64,10 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 - Port to Ubuntu and Arch Linux.
 - Put back the "open at login" option in settings.
 
+### Bugs
+
+- Warnings during installation (see installation report from Ben G.).
+
 ## Acknowledgements
 
 - [LaTeXiT](https://www.chachatelier.fr/latexit/) by Pierre Chatelier: the equation format Hbar reads and writes, so equations move between the two.
