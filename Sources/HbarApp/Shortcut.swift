@@ -50,7 +50,7 @@ struct ShortcutRecorder: View {
     let shortcut: Shortcut
     @Binding var recording: Bool
     let record: (Shortcut) -> Void
-    @State private var monitor: Any?
+    @ViewState private var monitor: Any?
 
     var body: some View {
         Button(recording ? "Press the keys, Esc cancels" : shortcut.label) { recording.toggle() }

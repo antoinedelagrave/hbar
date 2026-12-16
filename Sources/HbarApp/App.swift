@@ -4,6 +4,11 @@ import HbarCore
 import ServiceManagement
 import SwiftUI
 
+/// SwiftUI's property wrapper under another name. Since the macOS 27 SDK, `@State` resolves
+/// to a macro whose plugin ships with Xcode only, so a Command Line Tools build (the cask on
+/// a Mac without Xcode) fails. Back to `@State` once the CLT ship libSwiftUIMacros.
+typealias ViewState = State
+
 /// AppKit entry rather than a SwiftUI App: an App needs a Scene, and its placeholder Settings
 /// scene opened as a blank window at launch.
 @main
@@ -362,11 +367,11 @@ final class Model {
 
 struct EditorView: View {
     @Bindable var model: Model
-    @State private var showPreamble = false
+    @ViewState private var showPreamble = false
     /// Which font list is open ("text", "math"), so only one is and Esc closes it.
-    @State private var openPicker: String?
+    @ViewState private var openPicker: String?
     /// Settings whose "?" help is expanded.
-    @State private var shownHelp: Set<String> = []
+    @ViewState private var shownHelp: Set<String> = []
     /// Box heights, dragged by their grips and remembered.
     @AppStorage("sourceHeight") private var sourceHeight = 150.0
     @AppStorage("previewHeight") private var previewHeight = 170.0

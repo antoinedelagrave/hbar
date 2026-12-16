@@ -6,9 +6,9 @@ struct ResizeGrip: View {
     @Binding var height: Double
     var minimum = 60.0
 
-    @State private var start: Double?
-    @State private var room = 0.0
-    @State private var hovering = false
+    @ViewState private var start: Double?
+    @ViewState private var room = 0.0
+    @ViewState private var hovering = false
 
     var body: some View {
         Capsule()

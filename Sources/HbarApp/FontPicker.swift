@@ -11,8 +11,8 @@ struct FontPicker: View {
     let id: String
     let choose: (String) -> Void
 
-    @State private var query = ""
-    @State private var highlighted = 0
+    @ViewState private var query = ""
+    @ViewState private var highlighted = 0
     @FocusState private var focused: Bool
 
     private static let preamble = "From the preamble"
