@@ -48,6 +48,12 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 - Embed a local LLM that fixes syntax errors in a pasted LaTeX expression.
 - Port to Ubuntu and Arch Linux. The core imports CryptoKit and sandboxes TeX with `sandbox-exec`, both macOS-only; the app is AppKit.
+- Clear button + Equation history.
+- Export to png/image format (see wether metadata can be carried with png).
+- Review project's identity for more generality.
+- Light/dark modes (switch with OS mode).
+- Review design conventions (macOS).
+- "Open from clipboard" button must be at the top.
 
 ## Acknowledgements
 
