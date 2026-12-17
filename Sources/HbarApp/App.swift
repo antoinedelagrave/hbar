@@ -701,7 +701,7 @@ struct EditorView: View {
                        @ViewBuilder status: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             HStack(spacing: 4) {
-                Text(label).foregroundStyle(Theme.textMuted)
+                Text(label).foregroundStyle(Theme.text)
                 if help != nil {
                     Button { shownHelp.formSymmetricDifference([label]) } label: {
                         Image(systemName: shownHelp.contains(label) ? "questionmark.circle.fill" : "questionmark.circle")
