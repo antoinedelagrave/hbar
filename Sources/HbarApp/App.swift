@@ -93,9 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.registerHotKey()
         model.loadFonts()
         model.indexFonts()
-        // 0.1 offered "Open at login"; 0.2 dropped it, so take back what it registered (a login
-        // item the user adds in System Settings is not this record and stays)
-        if SMAppService.mainApp.status == .enabled { try? SMAppService.mainApp.unregister() }
+        // the login item records the app's folder, and `brew upgrade` deletes it: registering
+        // again moves the record to this copy (checked by moving a registered test app)
+        if model.opensAtLogin { model.setOpensAtLogin(true) }
     }
 
     /// Opening Hbar again (Dock, Spotlight, Finder) while it runs shows the panel.
@@ -292,6 +292,23 @@ final class Model {
         hotKey?.unregister()
         hotKey = HotKey(shortcut) { [weak self] in self?.onHotKey() }
         hotKeyFailed = hotKey == nil
+    }
+
+    /// Login items need an app bundle: Hbar.app, not `swift run`.
+    let isAppBundle = Bundle.main.bundleIdentifier != nil
+    var opensAtLogin = SMAppService.mainApp.status == .enabled
+    /// Why the login switch did not take, for the settings view.
+    var loginNote: String?
+
+    func setOpensAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if on { try service.register() } else { try service.unregister() }
+            loginNote = service.status == .requiresApproval ? "Allow Hbar in System Settings > General > Login Items" : nil
+        } catch {
+            loginNote = error.localizedDescription
+        }
+        opensAtLogin = service.status == .enabled
     }
     var showSettings = false
     var options = UserDefaults.standard.data(forKey: "compileOptions")
@@ -558,6 +575,22 @@ struct EditorView: View {
                     .keyboardShortcut(openPicker == nil ? .cancelAction : nil)
             }
             section("General")
+            field("Startup", help: "Starts Hbar in the menu bar when you log in.") {
+                Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
+                        Text("Open at login")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textMuted)
+                .disabled(!model.isAppBundle)
+            } status: {
+                if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
+                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
+                }
+            }
             field("Shortcut", help: "Shows and hides Hbar from any app. Click, then press the new keys, with at least one of ⌘ ⌃ ⌥; Esc cancels.") {
                 ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
             } status: {

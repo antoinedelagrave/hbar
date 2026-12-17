@@ -60,7 +60,6 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 - Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
   parse the font library.
 - Port to Ubuntu and Arch Linux.
-- Put back the "open at login" option in settings.
 
 ### Bugs
 
