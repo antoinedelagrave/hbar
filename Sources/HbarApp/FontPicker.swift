@@ -95,7 +95,7 @@ struct FontPicker: View {
                 .onChange(of: highlighted) { if list.indices.contains(highlighted) { proxy.scrollTo(list[highlighted]) } }
             }
             .frame(height: 160)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))
+            .cardBackground(radius: 5)
             if list.isEmpty {
                 Text("No font matches \"\(query)\".").font(Theme.note).foregroundStyle(Theme.textMuted)
             }

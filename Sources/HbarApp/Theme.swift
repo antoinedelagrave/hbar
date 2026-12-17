@@ -4,9 +4,12 @@ import SwiftUI
 
 /// Winc's "Rice Paper" light palette (github.com/DEEIX-AI/Winc, commit 6000427,
 /// crates/winc-app/src/theme/winc.rs, WINC_PAPER_TOKENS). Linen Veil is VEIL_LINEN_TOKENS in veil.rs.
+/// The panel itself is glass (AppDelegate.backdrop); the cards on it are the system's text background.
 enum Theme {
-    static let frame = Color(hex: 0xEAE6DE)
-    static let card = Color(hex: 0xF7F4EE)
+    static let card = Color(nsColor: .textBackgroundColor)
+    /// The cards' edge (HIG Color, "separatorColor"): over a white window the glass is nearly
+    /// white too, and a white card without it disappears.
+    static let border = Color(nsColor: .separatorColor)
     static let text = Color(hex: 0x2A2824)
     static let textMuted = Color(hex: 0x5F5A52)
     static let textDim = Color(hex: 0x9C968C)
@@ -45,5 +48,13 @@ enum Theme {
 private extension Color {
     init(hex: UInt32) {
         self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+extension View {
+    /// A card: the system text background, edged in the separator colour.
+    func cardBackground(radius: Double) -> some View {
+        background(Theme.card, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.border, lineWidth: 1))
     }
 }

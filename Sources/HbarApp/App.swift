@@ -69,15 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         host = Host(rootView: EditorView(model: model))
         host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
-        panel.contentView = host
+        panel.contentView = backdrop(around: host)
         panel.delegate = self
         panel.level = .statusBar
         // takes keystrokes without activating the app (a status item click is not granted
         // activation), so it must not hide while the app is inactive either
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
-        panel.backgroundColor = .clear // the SwiftUI root draws the rounded background
-        panel.hasShadow = true
+        panel.backgroundColor = .clear // the backdrop draws the rounded background
+        // the glass casts its own shadow; the window's on top of it drew a second outline
+        // 10 pt below the panel. The fallback material casts none.
+        if #available(macOS 26, *) { panel.hasShadow = false } else { panel.hasShadow = true }
         panel.appearance = NSAppearance(named: .aqua) // light theme: keep native controls light too
         // the background's colour panel (ColourPanel): shown while Hbar is inactive (the panel
         // does not activate it), and it closes ours too when it loses the keys
@@ -141,16 +143,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !panel.isVisible { toggle() }
     }
 
-    /// Under the status item, arrow tip at the bar, top edge fixed, so a taller panel grows
-    /// downward; no animation.
+    /// Placed like the system's Sound menu (measured on his screenshot): top edge at the menu
+    /// bar's bottom; in the screen's right half, right edge 4.5 pt past the item's highlight
+    /// capsule, which the system draws 3.5 pt inside a status item's frame, so 1 pt past the
+    /// frame; in the left half, the mirror image (assumed, not measured). The top edge stays
+    /// fixed, so a taller panel grows downward; no animation. The window is larger than the
+    /// glass by `Self.margin` (see backdrop).
     private func place() {
-        guard let button = item.button, let bar = button.window, let screen = (bar.screen ?? NSScreen.main)?.visibleFrame else { return }
+        guard let button = item.button, let bar = button.window, let display = bar.screen ?? NSScreen.main else { return }
+        let screen = display.visibleFrame
         let anchor = bar.convertToScreen(button.convert(button.bounds, to: nil))
         let size = host.fittingSize
-        let x = min(max(anchor.midX - size.width / 2, screen.minX + 8), screen.maxX - size.width - 8)
-        if model.arrowX != anchor.midX - x { model.arrowX = anchor.midX - x } // only on change: it re-lays out
-        panel.setFrame(NSRect(x: x, y: anchor.minY - 1 - size.height, width: size.width, height: size.height), display: true)
+        let x = anchor.midX > display.frame.midX ? anchor.maxX + 1 - size.width : anchor.minX - 1
+        let glass = NSRect(x: min(max(x, screen.minX + 8), screen.maxX - size.width - 8), y: screen.maxY - size.height, width: size.width, height: size.height)
+        let m = Self.margin
+        panel.setFrame(NSRect(x: glass.minX - m, y: glass.minY - m, width: glass.width + 2 * m, height: glass.height + m), display: true)
         panel.invalidateShadow()
+    }
+
+    /// Transparent room around the glass, sides and bottom: the glass draws its own shadow
+    /// outside its rounded shape, and a window ending at the glass's edges cut that shadow
+    /// into square corners (as key window). At 24 pt the shadow is down to 2% alpha at the
+    /// window's edge. None at the top, which meets the bar. Clicks in this margin likely reach
+    /// the panel, not the window behind [inference, not tried].
+    private static let margin = 24.0
+
+    /// The panel's background: regular Liquid Glass, as on the system's menu bar extras
+    /// (HIG Materials: the regular variant for popovers); before macOS 26, the popover
+    /// material. Corners 16 pt, measured on the Sound menu. Inset by `margin` in a
+    /// transparent container.
+    private func backdrop(around content: NSView) -> NSView {
+        let radius = 16.0
+        let m = Self.margin
+        let container = NSView()
+        let backdrop: NSView
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = radius
+            glass.contentView = content
+            backdrop = glass
+        } else {
+            let effect = NSVisualEffectView()
+            effect.material = .popover
+            effect.state = .active
+            let side = 2 * radius + 1
+            let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+                NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+                return true
+            }
+            mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+            effect.maskImage = mask
+            content.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(content)
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+                content.topAnchor.constraint(equalTo: effect.topAnchor),
+                content.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+            ])
+            backdrop = effect
+        }
+        // constraints, not autoresizing: the panel starts at zero size, and autoresizing
+        // margins recomputed from a 0x0 container put the glass 24 pt off, as wide as the window
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(backdrop)
+        NSLayoutConstraint.activate([
+            backdrop.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: m),
+            backdrop.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -m),
+            backdrop.topAnchor.constraint(equalTo: container.topAnchor),
+            backdrop.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -m),
+        ])
+        return container
     }
 
     func windowDidResignKey(_: Notification) {
@@ -231,8 +294,6 @@ final class Model {
         hotKey = HotKey(shortcut) { [weak self] in self?.onHotKey() }
         hotKeyFailed = hotKey == nil
     }
-    /// Where the status item is, in panel coordinates: the arrow points there.
-    var arrowX = 230.0
     var showSettings = false
     var options = UserDefaults.standard.data(forKey: "compileOptions")
         .flatMap { try? JSONDecoder().decode(CompileOptions.self, from: $0) } ?? CompileOptions() {
@@ -382,14 +443,11 @@ struct EditorView: View {
             if model.showSettings { settings } else { editor }
         }
         .padding(12)
-        .padding(.top, Bubble.arrowHeight)
         .frame(width: 560)
         .font(Theme.ui)
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
-        .background(Theme.frame, in: Bubble(arrowX: model.arrowX))
-        .overlay(Bubble(arrowX: model.arrowX, inset: 0.25).stroke(Theme.textDim.opacity(0.5), lineWidth: 0.5))
-        // no animations, background included (so outermost): the panel resizes in one step, and
+        // no animations (outermost): the panel resizes in one step, and
         // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
         .transaction { $0.animation = nil }
         .task(id: model.job) { await model.render(model.job) }
@@ -663,7 +721,7 @@ struct EditorView: View {
     private var preview: some View {
         // a light card: black ink on a transparent PDF needs it
         ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(Theme.card)
+            Color.clear.cardBackground(radius: 6)
             if let pdf = model.pdf, let image = NSImage(data: pdf) {
                 Image(nsImage: image)
                     .resizable()
@@ -687,7 +745,7 @@ struct EditorView: View {
 private extension View {
     /// Editor on the theme's card colour.
     func card() -> some View {
-        padding(4).background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
+        padding(4).cardBackground(radius: 6)
     }
 }
 
@@ -698,7 +756,7 @@ struct Input: ViewModifier {
             .textFieldStyle(.plain)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))
+            .cardBackground(radius: 5)
     }
 }
 
@@ -720,29 +778,5 @@ struct Chip: ButtonStyle {
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
                 .contentShape(Rectangle())
         }
-    }
-}
-
-/// Rounded rectangle with an arrow on top pointing at the status item, like a popover's.
-struct Bubble: Shape {
-    static let arrowHeight = 9.0
-    var arrowX: Double
-    var inset = 0.0
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset)
-        let (top, radius, half) = (r.minY + Self.arrowHeight, 10.0, 10.0)
-        let x = min(max(arrowX, r.minX + radius + half), r.maxX - radius - half)
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + radius, y: top))
-        p.addLine(to: CGPoint(x: x - half, y: top))
-        p.addQuadCurve(to: CGPoint(x: x, y: r.minY), control: CGPoint(x: x - 3, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: x + half, y: top), control: CGPoint(x: x + 3, y: r.minY))
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: top), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
-        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: top), radius: radius)
-        p.addArc(tangent1End: CGPoint(x: r.minX, y: top), tangent2End: CGPoint(x: r.maxX, y: top), radius: radius)
-        p.closeSubpath()
-        return p
     }
 }
