@@ -435,7 +435,7 @@ struct EditorView: View {
             preview
             if let error = model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
                 Text(error)
-                    .font(.custom("Maple Mono", size: 11))
+                    .font(Theme.note)
                     .foregroundStyle(Theme.error)
                     .textSelection(.enabled)
             }
@@ -443,7 +443,7 @@ struct EditorView: View {
             Button { showPreamble.toggle() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .imageScale(.small)
                         .rotationEffect(.degrees(showPreamble ? 90 : 0))
                     Text("Preamble")
                     Spacer()
@@ -600,7 +600,7 @@ struct EditorView: View {
     /// Section title with a hairline: groups the settings without boxes.
     private func section(_ title: String) -> some View {
         HStack(spacing: 8) {
-            Text(title.uppercased()).font(Theme.note).tracking(1).foregroundStyle(Theme.textDim)
+            Text(title).font(Theme.section).foregroundStyle(Theme.textDim)
             Rectangle().fill(Theme.textDim.opacity(0.35)).frame(height: 0.5)
         }
         .padding(.top, 6)
@@ -691,12 +691,11 @@ private extension View {
     }
 }
 
-/// A one-line text field in the theme: card background, Maple Mono.
+/// A one-line text field in the theme: card background.
 struct Input: ViewModifier {
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)
-            .font(.custom("Maple Mono", size: 12))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))

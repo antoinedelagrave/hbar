@@ -3,8 +3,13 @@
 # The Homebrew formula runs it too. Extra arguments go to `swift build`.
 set -eu
 cd "$(dirname "$0")"
-swift build --configuration release "$@"
-bin=$(swift build --configuration release --show-bin-path "$@")
+# Brew's sandbox makes SwiftPM's folders in ~/Library read-only (a warning each). With no
+# dependencies there is nothing to share: keep them in .build.
+spm="--cache-path .build/swiftpm/cache --config-path .build/swiftpm/config --security-path .build/swiftpm/security --manifest-cache local"
+# shellcheck disable=SC2086
+swift build --configuration release $spm "$@"
+# shellcheck disable=SC2086
+bin=$(swift build --configuration release $spm --show-bin-path "$@")
 version=$(sed -n 's/^public let version = "\(.*\)"$/\1/p' Sources/HbarCore/Version.swift)
 [ -n "$version" ] || { echo "no version in Sources/HbarCore/Version.swift" >&2; exit 1; }
 
@@ -41,6 +46,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 # Ad hoc: seals the bundle for this Mac; distribution would need a Developer ID.
 # Nested code first: the bundle's seal covers the helper's signature.
-codesign --force --sign - "$app/Contents/Helpers/hbar"
-codesign --force --sign - "$app"
+# codesign says "replacing existing signature" (the linker's) on success: show it on failure only.
+sign() { out=$(codesign --force --sign - "$1" 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }; }
+sign "$app/Contents/Helpers/hbar"
+sign "$app"
 echo "$app"

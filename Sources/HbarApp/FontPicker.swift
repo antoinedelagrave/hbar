@@ -56,7 +56,7 @@ struct FontPicker: View {
             Button { query = ""; highlighted = 0; open = id } label: {
                 HStack(spacing: 6) {
                     Text(title)
-                    Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.textDim)
+                    Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(Theme.textDim)
                 }
             }
             .buttonStyle(Chip(selected: true))

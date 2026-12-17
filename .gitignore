@@ -7,3 +7,5 @@
 __pycache__/
 # internal working notes, not published
 /docs/DESIGN.md
+# local copy of Apple's HIG (docs/hig/fetch.py), Apple's text
+/docs/hig/

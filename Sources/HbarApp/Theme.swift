@@ -26,13 +26,19 @@ enum Theme {
         }
     }
 
-    /// UI and editors in Maple Mono; hints in its Light Italic.
-    static let ui = Font.custom("Maple Mono", size: 12)
-    static let hint = Font.custom("MapleMono-Italic_Light-Italic", size: 12)
+    /// System font, in the macOS text styles (HIG Typography > Specifications): Body for the
+    /// UI and, in italic, for hints (regular weight: the HIG advises against Light), Subheadline
+    /// for status notes, Headline for section titles.
+    static let ui = Font.body
+    static let hint = Font.body.italic()
     /// Status under a setting (warnings, refusals): plain, smaller than the UI text.
-    static let note = Font.custom("Maple Mono", size: 11)
+    static let note = Font.subheadline
+    static let section = Font.headline
+    /// Editors: the user's fixed-pitch font (HIG Typography > macOS, "Monospaced document
+    /// text"; Menlo unless NSFixedPitchFont says otherwise, read at launch) at the system size,
+    /// 13 pt like Body: AppKit's default user size, 11, is under the HIG's macOS default.
     // NSFont is immutable, so sharing across isolation is safe; it is just not marked Sendable
-    nonisolated(unsafe) static let code = NSFont(name: "Maple Mono", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+    nonisolated(unsafe) static let code = NSFont.userFixedPitchFont(ofSize: NSFont.systemFontSize) ?? .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     nonisolated(unsafe) static let codeItalic = NSFontManager.shared.convert(code, toHaveTrait: .italicFontMask)
 }
 
