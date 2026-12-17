@@ -1,11 +1,23 @@
+
+# General MacOS stuff
 .DS_Store
-# research scripts stay local; the tests read the fixtures
+.localized
+__MACOSX/
+.AppleDouble
+.LSOverride
+Icon[]
+
+# Local research scripts: tests read the fixtures
 /experiments/*
 !/experiments/fixtures/
 /.build
 /.swiftpm
 __pycache__/
-# internal working notes, not published
+
+# Internal working notes (design traces & end-user reports)
 /docs/DESIGN.md
-# local copy of Apple's HIG (docs/hig/fetch.py), Apple's text
+/docs/reports/
+
+# Local copy of Apple's Human Interface Guidelines (HIG)
+# See: https://developer.apple.com/design/human-interface-guidelines/
 /docs/hig/

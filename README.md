@@ -46,9 +46,13 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ### Frontend
 
-- Review design conventions (macOS).
 - "Open from clipboard" button must be at the top.
 - Change settings' section formatting.
+- Redo the Dock icon with Icon Composer.
+- Use SF Symbols (the app) for the symbols and icons in the menu bar app.
+- Follow Apple's developer conventions and styles throughout.
+- Toggle animations
+- Text under the icons (if text even necessary).
 
 ### Backend
 
@@ -59,7 +63,7 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
   mathematical to make it relatable to mathematicians.
 - Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
   parse the font library.
-- Port to Ubuntu and Arch Linux.
+- Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 
 ### Bugs
 
