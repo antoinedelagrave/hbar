@@ -2,32 +2,43 @@ import AppKit
 import HbarCore
 import SwiftUI
 
-/// Winc's "Rice Paper" light palette (github.com/DEEIX-AI/Winc, commit 6000427,
-/// crates/winc-app/src/theme/winc.rs, WINC_PAPER_TOKENS). Linen Veil is VEIL_LINEN_TOKENS in veil.rs.
-/// The panel itself is glass (AppDelegate.backdrop); the cards on it are the system's text background.
+/// The system's semantic colours (HIG Color > System colors), which follow Dark Mode and Increase
+/// Contrast. The panel itself is glass (AppDelegate.backdrop); the cards on it are the system's
+/// text background. Only the editors' syntax colours are custom (Winc, below).
 enum Theme {
     static let card = Color(nsColor: .textBackgroundColor)
     /// The cards' edge (HIG Color, "separatorColor"): over a white window the glass is nearly
     /// white too, and a white card without it disappears.
     static let border = Color(nsColor: .separatorColor)
-    static let text = Color(hex: 0x2A2824)
-    static let textMuted = Color(hex: 0x5F5A52)
-    static let textDim = Color(hex: 0x9C968C)
-    static let accent = Color(hex: 0x2A62C8)
-    static let selection = Color(hex: 0xD6E0EE)
-    static let error = Color(hex: 0xBB3434)
+    static let text = Color(nsColor: .labelColor)
+    static let textMuted = Color(nsColor: .secondaryLabelColor)
+    /// Hints standing in for empty content (HIG: "A placeholder string in a control or text view").
+    static let placeholder = Color(nsColor: .placeholderTextColor)
+    /// Decoration only (grips, tracks, outlines), never text: too faint to read.
+    static let textDim = Color(nsColor: .tertiaryLabelColor)
+    static let selection = Color(nsColor: .selectedTextBackgroundColor)
+    static let error = Color(nsColor: .systemRed)
 
-    /// Winc's syntax slots: keyword, type, number, comment, function.
-    static func syntax(_ kind: LaTeXSyntax.Kind) -> Color {
+    /// Winc's syntax slots (keyword, type, number, comment, function; brackets in its muted text):
+    /// "Rice Paper" in light mode, "Night" in dark (github.com/DEEIX-AI/Winc, commit 6000427,
+    /// crates/winc-app/src/theme/winc.rs, WINC_PAPER_TOKENS and WINC_NIGHT_TOKENS). Winc picks
+    /// them for at least 6:1 (comments 4.5:1), so Increase Contrast gets the same values.
+    static func syntax(_ kind: LaTeXSyntax.Kind) -> NSColor {
         switch kind {
-        case .command: Color(hex: 0x9C3934)
-        case .environment: Color(hex: 0x12607E)
-        case .number: Color(hex: 0x542D96)
-        case .comment: Color(hex: 0x6A665E)
-        case .math: Color(hex: 0x0954C0)
-        case .bracket: textMuted
+        case .command: command
+        case .environment: environment
+        case .number: number
+        case .comment: comment
+        case .math: math
+        case .bracket: bracket
         }
     }
+    private static let command = adaptive(light: 0x9C3934, dark: 0xD7915C)
+    private static let environment = adaptive(light: 0x12607E, dark: 0x6DDAD6)
+    private static let number = adaptive(light: 0x542D96, dark: 0xC28EC4)
+    private static let comment = adaptive(light: 0x6A665E, dark: 0x7F8796)
+    private static let math = adaptive(light: 0x0954C0, dark: 0x6FB7F0)
+    private static let bracket = adaptive(light: 0x5F5A52, dark: 0x959CA8)
 
     /// System font, in the macOS text styles (HIG Typography > Specifications): Body for the
     /// UI and, in italic, for hints (regular weight: the HIG advises against Light), Subheadline
@@ -45,10 +56,13 @@ enum Theme {
     nonisolated(unsafe) static let codeItalic = NSFontManager.shared.convert(code, toHaveTrait: .italicFontMask)
 }
 
-private extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+/// Resolved at each draw, so text already in an editor recolours when the appearance changes.
+private func adaptive(light: UInt32, dark: UInt32) -> NSColor {
+    func srgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
+    let (l, d) = (srgb(light), srgb(dark))
+    return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l }
 }
 
 extension View {

@@ -46,16 +46,14 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ### Frontend
 
-- Light/dark modes (switch with OS mode).
 - Review design conventions (macOS).
 - "Open from clipboard" button must be at the top.
 - Change settings' section formatting.
-- Change font to be native MacOS 27 UI font. Make sure the italic follows.
 
 ### Backend
 
-- Embed a local LLM (most likely llama) that fixes syntax errors in a pasted LaTeX expression.
-- Clear button + Equation history.
+- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression.
+- Clear button + history.
 - Export to png/image format (see wether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
   mathematical to make it relatable to mathematicians.

@@ -23,9 +23,6 @@ struct CodeEditor: NSViewRepresentable {
         tv.isContinuousSpellCheckingEnabled = false
         tv.drawsBackground = false
         tv.font = Theme.code
-        tv.textColor = NSColor(Theme.text)
-        tv.insertionPointColor = NSColor(Theme.text)
-        tv.selectedTextAttributes = [.backgroundColor: NSColor(Theme.selection)]
         tv.textContainerInset = NSSize(width: 2, height: 6)
         tv.delegate = context.coordinator
         tv.textStorage?.delegate = context.coordinator
@@ -61,9 +58,9 @@ struct CodeEditor: NSViewRepresentable {
                          range _: NSRange, changeInLength _: Int) {
             guard mask.contains(.editedCharacters) else { return }
             let all = NSRange(location: 0, length: storage.length)
-            storage.setAttributes([.font: Theme.code, .foregroundColor: NSColor(Theme.text)], range: all)
+            storage.setAttributes([.font: Theme.code, .foregroundColor: NSColor.textColor], range: all)
             for (range, kind) in LaTeXSyntax.tokens(in: storage.string) {
-                storage.addAttribute(.foregroundColor, value: NSColor(Theme.syntax(kind)), range: range)
+                storage.addAttribute(.foregroundColor, value: Theme.syntax(kind), range: range)
                 if kind == .comment { storage.addAttribute(.font, value: Theme.codeItalic, range: range) }
             }
         }

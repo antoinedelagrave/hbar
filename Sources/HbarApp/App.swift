@@ -80,7 +80,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // the glass casts its own shadow; the window's on top of it drew a second outline
         // 10 pt below the panel. The fallback material casts none.
         if #available(macOS 26, *) { panel.hasShadow = false } else { panel.hasShadow = true }
-        panel.appearance = NSAppearance(named: .aqua) // light theme: keep native controls light too
         // the background's colour panel (ColourPanel): shown while Hbar is inactive (the panel
         // does not activate it), and it closes ours too when it loses the keys
         let colours = NSColorPanel.shared
@@ -143,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !panel.isVisible { toggle() }
     }
 
-    /// Placed like the system's Sound menu (measured on his screenshot): top edge at the menu
+    /// Placed like the system's Sound menu (measured on a screenshot): top edge at the menu
     /// bar's bottom; in the screen's right half, right edge 4.5 pt past the item's highlight
     /// capsule, which the system draws 3.5 pt inside a status item's frame, so 1 pt past the
     /// frame; in the left half, the mirror image (assumed, not measured). The top edge stays
@@ -164,8 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Transparent room around the glass, sides and bottom: the glass draws its own shadow
     /// outside its rounded shape, and a window ending at the glass's edges cut that shadow
     /// into square corners (as key window). At 24 pt the shadow is down to 2% alpha at the
-    /// window's edge. None at the top, which meets the bar. Clicks in this margin likely reach
-    /// the panel, not the window behind [inference, not tried].
+    /// window's edge. None at the top, which meets the bar. Clicks in this margin, shadow
+    /// included, go to the window behind, which closes the panel like any click elsewhere.
     private static let margin = 24.0
 
     /// The panel's background: regular Liquid Glass, as on the system's menu bar extras
@@ -437,6 +436,7 @@ struct EditorView: View {
     @AppStorage("sourceHeight") private var sourceHeight = 150.0
     @AppStorage("previewHeight") private var previewHeight = 170.0
     @AppStorage("preambleHeight") private var preambleHeight = 180.0
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
@@ -446,7 +446,6 @@ struct EditorView: View {
         .frame(width: 560)
         .font(Theme.ui)
         .foregroundStyle(Theme.text)
-        .tint(Theme.accent)
         // no animations (outermost): the panel resizes in one step, and
         // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
         .transaction { $0.animation = nil }
@@ -658,8 +657,8 @@ struct EditorView: View {
     /// Section title with a hairline: groups the settings without boxes.
     private func section(_ title: String) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(Theme.section).foregroundStyle(Theme.textDim)
-            Rectangle().fill(Theme.textDim.opacity(0.35)).frame(height: 0.5)
+            Text(title).font(Theme.section)
+            Rectangle().fill(Theme.border).frame(height: 0.5)
         }
         .padding(.top, 6)
     }
@@ -673,7 +672,7 @@ struct EditorView: View {
                 if help != nil {
                     Button { shownHelp.formSymmetricDifference([label]) } label: {
                         Image(systemName: shownHelp.contains(label) ? "questionmark.circle.fill" : "questionmark.circle")
-                            .foregroundStyle(Theme.textDim)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .buttonStyle(.plain)
                     .help("What is this?")
@@ -684,7 +683,7 @@ struct EditorView: View {
                 control()
                 status().fixedSize(horizontal: false, vertical: true)
                 if let help, shownHelp.contains(label) {
-                    Text(help).font(Theme.hint).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+                    Text(help).font(Theme.hint).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -719,15 +718,19 @@ struct EditorView: View {
     }
 
     private var preview: some View {
-        // a light card: black ink on a transparent PDF needs it
-        ZStack {
+        // dark mode: a transparent page's ink drawn light on the dark card, colours kept on their
+        // hue (HIG Dark Mode > Icons and images: adapt an asset that suits only one mode). On
+        // screen only: the copied and dragged PDF keep their colours. A coloured page shows as is.
+        let lightInk = scheme == .dark && !model.backgroundIsColour
+        return ZStack {
             Color.clear.cardBackground(radius: 6)
             if let pdf = model.pdf, let image = NSImage(data: pdf) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(8)
-                    .onDrag { model.dragItem() }
+                let equation = Image(nsImage: image).resizable().scaledToFit()
+                Group {
+                    if lightInk { equation.colorInvert().hueRotation(.degrees(180)) } else { equation }
+                }
+                .padding(8)
+                .onDrag { model.dragItem() }
             } else {
                 hint("The equation appears here. Drag it into your slides")
             }
@@ -737,7 +740,7 @@ struct EditorView: View {
     }
 
     private func hint(_ s: String) -> some View {
-        Text(s).font(Theme.hint).foregroundStyle(Theme.textDim)
+        Text(s).font(Theme.hint).foregroundStyle(Theme.placeholder)
             .multilineTextAlignment(.center).padding(.horizontal, 16).allowsHitTesting(false)
     }
 }
@@ -774,7 +777,7 @@ struct Chip: ButtonStyle {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
                 .foregroundStyle(selected ? Theme.text : Theme.textMuted)
-                .background(selected ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .background { if selected { Color.clear.cardBackground(radius: 5) } }
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
                 .contentShape(Rectangle())
         }
