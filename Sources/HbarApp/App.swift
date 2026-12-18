@@ -478,9 +478,9 @@ struct EditorView: View {
     /// on its own line so wrapping never splits it.
     private var modeHint: String {
         switch model.mode {
-        case .display: "Display: an equation on its own line,\nfull-size fractions, limits above and below\n\\sum_n \\frac{1}{n^2}"
-        case .inline: "Inline: maths inside a sentence,\nsmall fractions, limits on the side\n\\sum_n \\frac{1}{n^2}"
-        case .text: "Text: words, with $...$ around the maths\nThe energy is $E = mc^2$."
+        case .display: "Display: an equation on its own line,\nfull-size fractions, limits above and below."
+        case .inline: "Inline: maths inside a sentence,\nsmall fractions, limits on the side."
+        case .text: "Text: words, with $...$ around the maths."
         case .align: "Align: several lines, split by \\\\ and aligned at &\na &= b \\\\ c &= d"
         }
     }

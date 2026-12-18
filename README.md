@@ -51,8 +51,11 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 - Redo the Dock icon with Icon Composer.
 - Use SF Symbols (the app) for the symbols and icons in the menu bar app.
 - Follow Apple's developer conventions and styles throughout.
-- Toggle animations
-- Text under the icons (if text even necessary).
+- Toggle animations.
+- Priority on icons (add text only if truly necessary).
+- When opening the app: make both the input/output boxes unfold in an smooth animated way (see the Wifi menubar item as a reference).
+- Allow for "pinning" the app when openned, i.e. it always stays on top of other windows (fetch the native macos pin icon).
+- Make sure the settings gear icon is the correct one.
 
 ### Backend
 
@@ -65,9 +68,9 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 
-### Bugs
+### Bugs (see ./docs/reports/)
 
-- Warnings during installation (see installation report from Ben G.).
+- Warnings during installation (B.G.).
 
 ## Acknowledgements
 
