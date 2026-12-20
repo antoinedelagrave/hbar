@@ -2,7 +2,7 @@
 
 Write LaTeX in the menu bar with a custom preamble and efficient font handling. Get a vectorized equation to drag and drop into Keynote, PowerPoint, Word, etc.
 
-<img alt="In Hbar's settings, lualatex and Libertinus Serif are chosen; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard in Libertinus and dragged back next to the integral" src="assets/demo.gif">
+<img alt="Hbar is opened from the menu bar and pinned; a Libertinus line is added to its preamble, which folds back; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard with its own preamble, switched to Libertinus with Use mine and dragged back next to the integral" src="assets/demo.gif">
 
 ## Install
 
