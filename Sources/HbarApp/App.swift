@@ -64,7 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private var host: Host<EditorView>!
-    private lazy var settings = SettingsWindow(model: model)
+    private lazy var settings: SettingsWindow = {
+        let s = SettingsWindow(model: model)
+        s.onClose = { [weak self] in self?.settingsClosed() }
+        return s
+    }()
 
     func applicationDidFinishLaunching(_: Notification) {
         // a Dock icon as well as the menu bar one; the .app's Info.plist says the same
@@ -125,10 +129,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func toggle() {
         if panel.isVisible { hide(); return }
+        show()
+    }
+
+    private func show() {
         place()
         panel.makeKeyAndOrderFront(nil)
-        // summon then type: put the cursor in the source editor (the first NSTextView)
-        panel.makeFirstResponder(firstTextView(in: host))
+        // summon then type: put the cursor in the source editor (the preamble's may sit above it)
+        panel.makeFirstResponder(sourceTextView(in: host))
     }
 
     private func hide() {
@@ -137,8 +145,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// ⌘, the App menu and the gear. Activating the app takes the keys from the panel, which
-    /// closes like the system's menus do when their Settings item opens a window.
-    @objc func showSettings() { settings.show() }
+    /// closes like the system's menus do when their Settings item opens a window; it comes
+    /// back when the settings close, if it was open (the gear, or ⌘, from the panel).
+    @objc func showSettings() {
+        panelBeforeSettings = panel.isVisible
+        settings.show()
+    }
+    private var panelBeforeSettings = false
+    private func settingsClosed() {
+        if panelBeforeSettings { show() }
+        panelBeforeSettings = false
+    }
 
     @objc func showAbout() { About.show() }
     @objc func checkForUpdates() { Task { await About.checkForUpdates() } }
@@ -217,6 +234,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResignKey(_: Notification) {
+        // pinned: stays open over the other windows (its level is .statusBar) until unpinned
+        // or closed from the icon or the shortcut
+        if model.pinned { return }
         // like a popover: a click elsewhere closes it. The colour panel is not elsewhere;
         // the next key window is only known after this call
         DispatchQueue.main.async { [self] in
@@ -224,10 +244,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func firstTextView(in view: NSView) -> NSTextView? {
-        if let tv = view as? NSTextView { return tv }
-        return view.subviews.lazy.compactMap(firstTextView).first
+    private func sourceTextView(in view: NSView) -> NSTextView? {
+        if let tv = view as? NSTextView, tv.identifier == .source { return tv }
+        return view.subviews.lazy.compactMap(sourceTextView).first
     }
+}
+
+extension NSUserInterfaceItemIdentifier {
+    static let source = Self("source")
 }
 
 /// Borderless windows refuse key status by default; the editors need it.
@@ -267,6 +291,11 @@ final class Model {
     }
     var pdf: Data?
     var error: String?
+    /// A reopen that found no equation: shown over `error` until the next render or reopen, so a
+    /// render error it covers comes back (HIG accessibility.md:92, no time-boxed messages).
+    var openError: String?
+    /// The panel stays open when another window takes the keys. For this run only, not saved.
+    var pinned = false
     /// RegisterEventHotKey refused the shortcut; the status item still opens the panel.
     var hotKeyFailed = false
     /// The global shortcut that shows and hides the panel; saved, and registered again on change.
@@ -389,6 +418,7 @@ final class Model {
 
     /// Called from .task(id: job): SwiftUI cancels it when the job changes, which is the debounce.
     func render(_ job: Job) async {
+        openError = nil // the job changed: a new action
         guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
@@ -409,17 +439,12 @@ final class Model {
     }
 
     /// Reopen an equation from a PDF (pasted from Keynote, dropped from Finder). `load` and the
-    /// scan run off the main thread: the data is untrusted and can be large.
-    func open(_ load: @escaping @Sendable () -> Data?) async {
+    /// scan run off the main thread: the data is untrusted and can be large. `notFound` says
+    /// where the equation was looked for and what to do instead.
+    func open(notFound: String, _ load: @escaping @Sendable () -> Data?) async {
+        openError = nil
         let eq = await Task.detached { load().flatMap { LaTeXiT.equation(inPDF: $0) } }.value
-        guard let eq else {
-            // for 5 s, then whatever showed before (a render error stays valid: no render ran)
-            let (message, before) = ("no equation found in that PDF", error)
-            error = message
-            try? await Task.sleep(for: .seconds(5))
-            if error == message { error = before }
-            return
-        }
+        guard let eq else { openError = notFound; return }
         if eq.preamble != preamble {
             // before the assignment, so its didSet does not save it
             preambleIsForeign = eq.preamble != Model.savedPreamble
@@ -461,6 +486,9 @@ struct EditorView: View {
     @AppStorage("previewHeight") private var previewHeight = 170.0
     @AppStorage("preambleHeight") private var preambleHeight = 180.0
     @Environment(\.colorScheme) private var scheme
+    /// Between neighbouring icon buttons: the HIG gives no macOS value, and SwiftUI's default 8
+    /// read as wide. Groups split by a divider keep the default around it.
+    private static let iconSpacing = 6.0
 
     var body: some View {
         editor
@@ -474,7 +502,7 @@ struct EditorView: View {
             .task(id: model.job) { await model.render(model.job) }
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = urls.first, url.isFileURL else { return false }
-                Task { await model.open { Model.readDropped(url) } }
+                Task { await model.open(notFound: "That file holds no Hbar or LaTeXiT equation. Drop a PDF exported by one of them.") { Model.readDropped(url) } }
                 return true
             }
     }
@@ -490,48 +518,59 @@ struct EditorView: View {
         }
     }
 
+    /// Two sections, each with its controls in a row above its box (HIG layout.md:12, grouped;
+    /// toolbars.md:87, a toolbar on top of what it acts on): the code, then the equation. One
+    /// spacing throughout, so the display row sits as far from the source as from the preview.
     private var editor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CodeEditor(text: $model.source)
-                .overlay { if model.source.isEmpty { hint(modeHint) } }
-                .card()
-                .frame(height: sourceHeight)
-                .overlay(alignment: .bottom) { ResizeGrip(height: $sourceHeight) }
+            code
+            display
+        }
+    }
+
+    private var code: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                HStack(spacing: 2) {
-                    ForEach(Mode.allCases, id: \.self) { mode in
-                        Button(String(describing: mode)) { model.mode = mode }
-                            .buttonStyle(Chip(selected: model.mode == mode))
+                // the whole label toggles, not only the chevron
+                Button { showPreamble.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .imageScale(.small)
+                            .rotationEffect(.degrees(showPreamble ? 90 : 0))
+                        Text("Preamble")
                     }
-                }
-                .padding(2)
-                .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
-                Spacer()
-                backgroundPicker
-                Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
                     .foregroundStyle(Theme.textMuted)
-            }
-            preview
-            if let error = model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
-                Text(error)
-                    .font(Theme.note)
-                    .foregroundStyle(Theme.error)
-                    .textSelection(.enabled)
-            }
-            // the whole row toggles, not only the chevron
-            Button { showPreamble.toggle() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .imageScale(.small)
-                        .rotationEffect(.degrees(showPreamble ? 90 : 0))
-                    Text("Preamble")
-                    Spacer()
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(Theme.textMuted)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                Spacer()
+                Button("Open from Clipboard", systemImage: "doc.on.clipboard") {
+                    let data = NSPasteboard.general.data(forType: .pdf)
+                    Task { await model.open(notFound: "The clipboard holds no Hbar or LaTeXiT equation. Copy one from your slides first.") { data } }
+                }
+                .help("Open the equation on the clipboard")
+                // app-wide, not the code's: kept apart (toolbars.md:70)
+                Divider().frame(height: 16)
+                HStack(spacing: Self.iconSpacing) {
+                    // a button behaving like a toggle (toggles.md:22): outline off, filled in the
+                    // accent colour on, so not by colour alone (toggles.md:12)
+                    Button { model.pinned.toggle() } label: {
+                        // inside the label: Chip's own foreground style would win over one outside
+                        Label("Pin", systemImage: model.pinned ? "pin.fill" : "pin")
+                            .foregroundStyle(model.pinned ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Theme.text))
+                    }
+                    .accessibilityAddTraits(model.pinned ? .isSelected : [])
+                    .help(model.pinned ? "Pinned: stays open over other windows" : "Keep open over other windows")
+                    Button("Settings", systemImage: "gearshape") { model.onOpenSettings() }
+                        .help("Settings (⌘,)")
+                    // the App menu is not shown while the panel has the keys (Hbar stays inactive)
+                    Button("Quit Hbar", systemImage: "power") { NSApp.terminate(nil) }
+                        .help("Quit Hbar (⌘Q)")
+                }
             }
-            .buttonStyle(.plain)
+            .labelStyle(.iconOnly)
+            .buttonStyle(Chip(selected: true))
             if model.preambleIsForeign {
                 HStack {
                     Text("Preamble from the reopened equation, not saved as yours")
@@ -546,46 +585,79 @@ struct EditorView: View {
                     .frame(height: preambleHeight)
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
             }
+            CodeEditor(text: $model.source, identifier: .source)
+                .overlay { if model.source.isEmpty { hint(modeHint) } }
+                .card()
+                .frame(height: sourceHeight)
+                .overlay(alignment: .bottom) { ResizeGrip(height: $sourceHeight) }
+        }
+    }
+
+    private var display: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("Copy PDF", action: model.copy)
-                    .keyboardShortcut("c", modifiers: [.command, .shift])
-                    .disabled(model.pdf == nil)
-                Button("Open from Clipboard") {
-                    let data = NSPasteboard.general.data(forType: .pdf)
-                    Task { await model.open { data } }
+                HStack(spacing: 2) {
+                    ForEach(Mode.allCases, id: \.self) { mode in
+                        Button(String(describing: mode)) { model.mode = mode }
+                            .buttonStyle(Chip(selected: model.mode == mode))
+                    }
                 }
+                .padding(2)
+                .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
+                Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
+                    .foregroundStyle(Theme.textMuted)
                 Spacer()
-                Button { model.onOpenSettings() } label: { Image(systemName: "gearshape") }
-                    .help("Settings (⌘,)")
-                Button("Quit") { NSApp.terminate(nil) }
+                // what lands on the slide: its background, and the copy itself
+                HStack(spacing: Self.iconSpacing) {
+                    backgroundPicker
+                    // symbols over text (HIG toolbars.md:42), the standard Copy one (icons.md:37) under
+                    // its pre-macOS 15 name; the title stays as VoiceOver label
+                    Button("Copy PDF", systemImage: "doc.on.doc", action: model.copy)
+                        .keyboardShortcut("c", modifiers: [.command, .shift])
+                        .disabled(model.pdf == nil)
+                        .help("Copy PDF (⇧⌘C)")
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(Chip(selected: true))
+                }
             }
-            .buttonStyle(Chip(selected: true))
+            preview
+            if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
+                Text(error)
+                    .font(Theme.note)
+                    .foregroundStyle(Theme.error)
+                    .textSelection(.enabled)
+            }
         }
     }
 
     /// Transparent, or a colour shown as a swatch; the colour chip opens the system colour panel.
+    /// Images only, no text in either segment (HIG segmented-controls.md:21), a tooltip on each (:33).
     private var backgroundPicker: some View {
         HStack(spacing: 2) {
-            Button("transparent") {
+            Button("Transparent background", systemImage: "checkerboard.rectangle") {
                 model.backgroundIsColour = false
                 NSColorPanel.shared.orderOut(nil)
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(Chip(selected: !model.backgroundIsColour))
+            .help("Transparent background")
             Button {
                 model.backgroundIsColour = true
                 ColourPanel.shared.show(model.backgroundColour) { [model] in model.backgroundColour = $0 }
             } label: {
-                HStack(spacing: 6) {
-                    Text("colour")
-                    let c = model.backgroundColour
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color(.sRGB, red: c.red, green: c.green, blue: c.blue))
-                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.textDim, lineWidth: 0.5)) // white on the card
-                        .frame(width: 11, height: 11)
-                }
+                let c = model.backgroundColour
+                // round, as the system's colour choices (System Settings > Appearance): a white
+                // rounded square read as a selected chip's card. In checkerboard.rectangle's
+                // Body frame (18 x 14 pt), so both segments match
+                Circle()
+                    .fill(Color(.sRGB, red: c.red, green: c.green, blue: c.blue))
+                    .overlay(Circle().stroke(Theme.textDim, lineWidth: 0.5)) // white on the card
+                    .frame(width: 14, height: 14)
+                    .frame(width: 18, height: 14)
             }
             .buttonStyle(Chip(selected: model.backgroundIsColour))
-            .help("Click to choose the colour")
+            .accessibilityLabel("Background colour")
+            .help("Coloured background; click to choose the colour")
         }
         .padding(2)
         .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))

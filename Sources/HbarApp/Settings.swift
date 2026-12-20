@@ -9,6 +9,8 @@ import SwiftUI
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: Model
     private var window: NSWindow?
+    /// Called once the window has closed.
+    var onClose: () -> Void = {}
 
     init(model: Model) { self.model = model }
 
@@ -67,7 +69,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// A shortcut being recorded stops when the window goes: its key monitor would swallow
     /// keys, with the old shortcut let go.
     func windowDidResignKey(_: Notification) { model.recordingShortcut = false }
-    func windowWillClose(_: Notification) { model.recordingShortcut = false }
+    func windowWillClose(_: Notification) {
+        model.recordingShortcut = false
+        // after the close, so the window is gone before anything else takes the keys
+        DispatchQueue.main.async { [self] in onClose() }
+    }
 }
 
 /// Remembers the visible pane for next time.

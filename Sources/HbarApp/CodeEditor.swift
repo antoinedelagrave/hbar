@@ -6,6 +6,8 @@ import SwiftUI
 /// macOS 14, and it turns on smart quotes and dashes, which corrupt LaTeX (`` and --).
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
+    /// Names the text view, so the panel can find the source editor whatever is above it.
+    var identifier: NSUserInterfaceItemIdentifier?
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -14,6 +16,7 @@ struct CodeEditor: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
         let tv = scroll.documentView as! NSTextView
+        tv.identifier = identifier
         tv.isRichText = false
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
