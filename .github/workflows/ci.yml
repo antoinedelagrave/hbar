@@ -26,8 +26,19 @@ jobs:
       - uses: actions/checkout@v5
       - run: swift build --build-tests -Xswiftc -warnings-as-errors
       # The tests run pdflatex, lualatex and xelatex for real, and fontspec finds Libertinus
-      # Serif by family name: MacTeX without its GUI apps, plus the fonts as system fonts.
-      - run: brew install --cask mactex-no-gui && brew install --cask --fontdir=/Library/Fonts font-libertinus
+      # Serif by family name. BasicTeX (pdfTeX, XeTeX, LuaTeX, fontspec, unicode-math), a 140 MB
+      # download against MacTeX's 6.9 GB, plus the only two packages the tests need beyond it:
+      # preview (Hbar's template crops with it) and lualatex-math (unicode-math under LuaTeX).
+      # Each one missing fails the suite. The fonts go in as system fonts.
+      # Ceiling: when TeX Live's yearly release lands (spring), tlmgr refuses the newer
+      # repository until the basictex cask catches up; meanwhile point tlmgr at the previous
+      # year's frozen archive (`tlmgr option repository
+      # https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/YEAR/tlnet-final`).
+      - run: |
+          brew install --cask basictex
+          sudo /Library/TeX/texbin/tlmgr update --self
+          sudo /Library/TeX/texbin/tlmgr install preview lualatex-math
+          brew install --cask --fontdir=/Library/Fonts font-libertinus
       # xelatex asks macOS for fonts by name (lualatex scans the folders itself), and macOS
       # registers newly copied fonts a moment later: run right after the install, xelatex found
       # them in 2 runs out of 3. So wait until it does (up to a minute). Outside Hbar's sandbox,

@@ -2,7 +2,7 @@
 
 Write LaTeX in the menu bar with a custom preamble and efficient font handling. Get a vectorized equation to drag and drop into Keynote, PowerPoint, Word, etc.
 
-<img alt="Hbar is opened from the menu bar and pinned; in its settings window, lualatex and Libertinus Serif are chosen; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard in Libertinus and dragged back onto it" src="assets/demo.gif">
+<img alt="In Hbar's settings, lualatex and Libertinus Serif are chosen; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard in Libertinus and dragged back next to the integral" src="assets/demo.gif">
 
 ## Install
 
@@ -40,7 +40,7 @@ open .build/Hbar.app
 swift test  # round trips under every engine, the sandbox, hostile PDFs
 swift build -Xswiftc -warnings-as-errors
 ```
-The tests run the real engines, so they need MacTeX and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
+The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmgr install preview lualatex-math`, as CI does) and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
 
 ## To do
 
