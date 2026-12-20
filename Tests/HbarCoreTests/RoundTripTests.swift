@@ -270,3 +270,16 @@ let fixture = URL(fileURLWithPath: #filePath)
     let update = String(decoding: try stamp(tex, scale: 1, tag: "t").dropFirst(tex.count), as: UTF8.self)
     #expect(update.ranges(of: "trailer").count == 1)
 }
+
+/// The update check compares a tag from the network with this build: by numbers, not as text
+/// ("0.10" < "0.9" as strings), and refuses anything that is not a version.
+@Test func releaseTagsCompareAsVersions() {
+    #expect(isNewer("v0.10.0", than: "0.9.1") == true)
+    #expect(isNewer("v1.0", than: "0.9.9") == true)
+    #expect(isNewer("v0.3.1", than: "0.3.1") == false)
+    #expect(isNewer("0.3.0", than: "0.3.1") == false)
+    #expect(isNewer("v0.3.1.1", than: "0.3.1") == true)
+    for junk in ["", "v", "latest", "v0.3.x", "v0..1", "v0.-1", "v+1.0", "v99999999999999999999"] {
+        #expect(isNewer(junk, than: "0.3.1") == nil, "\(junk)")
+    }
+}

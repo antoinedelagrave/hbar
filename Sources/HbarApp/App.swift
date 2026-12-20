@@ -26,9 +26,10 @@ enum HbarApp {
     /// and ⌘, does nothing.
     @MainActor private static func mainMenu(_ delegate: AppDelegate) -> NSMenu {
         let appMenu = NSMenu(title: "Hbar")
-        appMenu.addItem(withTitle: "About Hbar", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Hbar", action: #selector(AppDelegate.showAbout), keyEquivalent: "").target = delegate
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.toggleSettings), keyEquivalent: ",").target = delegate
+        appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings), keyEquivalent: ",").target = delegate
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates), keyEquivalent: "").target = delegate
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Hbar", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private var host: Host<EditorView>!
+    private lazy var settings = SettingsWindow(model: model)
 
     func applicationDidFinishLaunching(_: Notification) {
         // a Dock icon as well as the menu bar one; the .app's Info.plist says the same
@@ -90,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         model.onHotKey = { [weak self] in self?.toggle() }
+        model.onOpenSettings = { [weak self] in self?.showSettings() }
         model.registerHotKey()
         model.loadFonts()
         model.indexFonts()
@@ -128,19 +131,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeFirstResponder(firstTextView(in: host))
     }
 
-    /// A shortcut being recorded stops too: its key monitor would swallow every key press,
-    /// with the panel gone and the old shortcut let go.
     private func hide() {
         panel.orderOut(nil)
         NSColorPanel.shared.orderOut(nil)
-        model.recordingShortcut = false
     }
 
-    /// ⌘, (and the gear): swap editor and settings inside the same panel.
-    @objc func toggleSettings() {
-        model.showSettings.toggle()
-        if !panel.isVisible { toggle() }
-    }
+    /// ⌘, the App menu and the gear. Activating the app takes the keys from the panel, which
+    /// closes like the system's menus do when their Settings item opens a window.
+    @objc func showSettings() { settings.show() }
+
+    @objc func showAbout() { About.show() }
+    @objc func checkForUpdates() { Task { await About.checkForUpdates() } }
 
     /// Placed like the system's Sound menu (measured on a screenshot): top edge at the menu
     /// bar's bottom; in the screen's right half, right edge 4.5 pt past the item's highlight
@@ -310,7 +311,17 @@ final class Model {
         }
         opensAtLogin = service.status == .enabled
     }
-    var showSettings = false
+    /// Opens the settings window (the app delegate's).
+    @ObservationIgnored var onOpenSettings: () -> Void = {}
+    /// Everything the settings window sets is at its default. The editor's own state
+    /// (preamble, background, box heights) is not a setting.
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin }
+
+    func resetSettings() {
+        options = CompileOptions()
+        shortcut = .standard
+        if opensAtLogin { setOpensAtLogin(false) }
+    }
     var options = UserDefaults.standard.data(forKey: "compileOptions")
         .flatMap { try? JSONDecoder().decode(CompileOptions.self, from: $0) } ?? CompileOptions() {
         didSet {
@@ -445,10 +456,6 @@ final class Model {
 struct EditorView: View {
     @Bindable var model: Model
     @ViewState private var showPreamble = false
-    /// Which font list is open ("text", "math"), so only one is and Esc closes it.
-    @ViewState private var openPicker: String?
-    /// Settings whose "?" help is expanded.
-    @ViewState private var shownHelp: Set<String> = []
     /// Box heights, dragged by their grips and remembered.
     @AppStorage("sourceHeight") private var sourceHeight = 150.0
     @AppStorage("previewHeight") private var previewHeight = 170.0
@@ -456,22 +463,20 @@ struct EditorView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
-            if model.showSettings { settings } else { editor }
-        }
-        .padding(12)
-        .frame(width: 560)
-        .font(Theme.ui)
-        .foregroundStyle(Theme.text)
-        // no animations (outermost): the panel resizes in one step, and
-        // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
-        .transaction { $0.animation = nil }
-        .task(id: model.job) { await model.render(model.job) }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first, url.isFileURL else { return false }
-            Task { await model.open { Model.readDropped(url) } }
-            return true
-        }
+        editor
+            .padding(12)
+            .frame(width: 560)
+            .font(Theme.ui)
+            .foregroundStyle(Theme.text)
+            // no animations (outermost): the panel resizes in one step, and
+            // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
+            .transaction { $0.animation = nil }
+            .task(id: model.job) { await model.render(model.job) }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first, url.isFileURL else { return false }
+                Task { await model.open { Model.readDropped(url) } }
+                return true
+            }
     }
 
     /// The hint says what the mode does, so the four buttons are not cryptic; the example sits
@@ -550,175 +555,11 @@ struct EditorView: View {
                     Task { await model.open { data } }
                 }
                 Spacer()
-                Button { model.showSettings = true } label: { Image(systemName: "gearshape") }
-                    .help("Compilation settings (⌘,)")
+                Button { model.onOpenSettings() } label: { Image(systemName: "gearshape") }
+                    .help("Settings (⌘,)")
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(Chip(selected: true))
-        }
-    }
-
-    private static let engineHelp: [Engine: String] = [
-        .pdflatex: "pdflatex: fastest. Classic TeX fonts and Type 1 font packages (libertinus, newtx); cannot use fonts by name.",
-        .lualatex: "lualatex: OpenType and system fonts through fontspec and unicode-math.",
-        .xelatex: "xelatex: OpenType and system fonts through fontspec and unicode-math.",
-    ]
-
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Settings").foregroundStyle(Theme.textMuted)
-                Spacer()
-                Button("Done") { model.showSettings = false }
-                    .buttonStyle(Chip(selected: true))
-                    // while a font list is open, Esc closes the list, not the settings
-                    .keyboardShortcut(openPicker == nil ? .cancelAction : nil)
-            }
-            section("General")
-            field("Startup", help: "Starts Hbar in the menu bar when you log in.") {
-                Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
-                        Text("Open at login")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textMuted)
-                .disabled(!model.isAppBundle)
-            } status: {
-                if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
-                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
-                }
-            }
-            field("Shortcut", help: "Shows and hides Hbar from any app. Click, then press the new keys, with at least one of ⌘ ⌃ ⌥; Esc cancels.") {
-                ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
-            } status: {
-                if model.hotKeyFailed && !model.recordingShortcut {
-                    Text("\(model.shortcut.label) could not be registered; try another").font(Theme.note).foregroundStyle(Theme.error)
-                }
-            }
-            section("Compilation")
-            field("Engine", help: Self.engineHelp[model.options.engine]) {
-                HStack(spacing: 2) {
-                    ForEach(Engine.allCases, id: \.self) { engine in
-                        Button(engine.rawValue) { model.options.engine = engine }
-                            .buttonStyle(Chip(selected: model.options.engine == engine))
-                    }
-                }
-                .padding(2)
-                .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
-            } status: { EmptyView() }
-            field("TeX folder", help: "Where the engines live. MacTeX installs them in /Library/TeX/texbin.") {
-                TextField("/Library/TeX/texbin", text: $model.options.texBin).modifier(Input())
-            } status: { EmptyView() }
-            field("Arguments", help: "Extra options for TeX, e.g. -file-line-error. Placed before Hbar's own flags, which always win, so shell escape stays off. Values as -option=value.") {
-                TextField("-file-line-error", text: $model.options.extraArguments).modifier(Input())
-            } status: {
-                if let refusal = argumentsRefusal { Text(refusal).font(Theme.note).foregroundStyle(Theme.error) }
-            }
-            field("Timeout", help: "A render that takes longer is stopped.") {
-                Stepper("\(Int(model.options.timeout)) s", value: $model.options.timeout, in: 1...120)
-            } status: { EmptyView() }
-            section("Fonts")
-            fontFields
-            HStack(alignment: .top) {
-                if let error = model.error {
-                    Text(error).font(Theme.note).foregroundStyle(Theme.error).textSelection(.enabled)
-                } else if let last = model.lastRender {
-                    Text("Last render: \(last)").font(Theme.note).foregroundStyle(Theme.textMuted)
-                }
-                Spacer()
-                Button("Reset") { model.options = CompileOptions() }
-                    .buttonStyle(Chip(selected: true))
-                    .disabled(model.options == CompileOptions())
-            }
-        }
-    }
-
-    private var argumentsRefusal: String? {
-        do { _ = try model.options.arguments(); return nil } catch { return "\(error)" }
-    }
-
-    @ViewBuilder private var fontFields: some View {
-        let options = model.options
-        let usable = options.engine != .pdflatex
-        field("Text font", help: "Any font installed on this Mac, by family name. Needs lualatex or xelatex. \"From the preamble\" adds nothing.") {
-            HStack {
-                FontPicker(title: options.textFont.isEmpty ? "From the preamble" : options.textFont,
-                           choices: model.fonts?.text ?? [], allowTyped: true, open: $openPicker, id: "text") { model.chooseTextFont($0) }
-                if !options.textFont.isEmpty && openPicker != "text" {
-                    Text("Aa Bb 123").font(.custom(options.textFont, size: 15)).foregroundStyle(Theme.textMuted)
-                }
-            }
-            .disabled(!usable || model.fonts == nil)
-        } status: {
-            if model.fonts == nil {
-                Text("Reading the installed fonts...").font(Theme.note).foregroundStyle(Theme.textMuted)
-            } else if !usable {
-                Text("pdflatex ignores these fonts.").font(Theme.note).foregroundStyle(Theme.textMuted)
-            }
-        }
-        field("Math font", help: "Off: the math font follows the text font when a matching one exists, otherwise the preamble decides. On: pick it yourself. Only fonts with an OpenType MATH table can typeset maths, so only those are listed.") {
-            VStack(alignment: .leading, spacing: 4) {
-                Button { model.setSeparateMathFont(!options.separateMathFont) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: options.separateMathFont ? "checkmark.square.fill" : "square")
-                        Text("Choose separately")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textMuted)
-                if options.separateMathFont {
-                    FontPicker(title: model.fonts?.mathFamily(tex: options.mathFont) ?? (options.mathFont.isEmpty ? "From the preamble" : options.mathFont),
-                               choices: model.fonts?.math.map(\.family) ?? [], open: $openPicker, id: "math") { family in
-                        model.options.mathFont = family.isEmpty ? "" : model.fonts?.math.first { $0.family == family }?.tex ?? ""
-                    }
-                }
-            }
-            .disabled(!usable || model.fonts == nil)
-        } status: {
-            if !options.separateMathFont && usable && !options.textFont.isEmpty {
-                Text(options.mathFont.isEmpty ? "No matching math font, i.e. the preamble decides."
-                     : "Matched: \(model.fonts?.mathFamily(tex: options.mathFont) ?? options.mathFont)")
-                    .font(Theme.note).foregroundStyle(Theme.textMuted)
-            }
-        }
-    }
-
-    /// Section title with a hairline: groups the settings without boxes.
-    private func section(_ title: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(Theme.section)
-            Rectangle().fill(Theme.border).frame(height: 0.5)
-        }
-        .padding(.top, 6)
-    }
-
-    /// Label with a "?" that reveals the help; the status (warnings, refusals) always shows.
-    private func field(_ label: String, help: String?, @ViewBuilder control: () -> some View,
-                       @ViewBuilder status: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            HStack(spacing: 4) {
-                Text(label).foregroundStyle(Theme.text)
-                if help != nil {
-                    Button { shownHelp.formSymmetricDifference([label]) } label: {
-                        Image(systemName: shownHelp.contains(label) ? "questionmark.circle.fill" : "questionmark.circle")
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                    .buttonStyle(.plain)
-                    .help("What is this?")
-                }
-            }
-            .frame(width: 110, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
-                control()
-                status().fixedSize(horizontal: false, vertical: true)
-                if let help, shownHelp.contains(label) {
-                    Text(help).font(Theme.hint).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
-                }
-            }
         }
     }
 

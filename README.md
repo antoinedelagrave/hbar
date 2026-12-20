@@ -46,11 +46,11 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ### Frontend (following Apple's HIG)
 
-- Make sure the settings gear icon is the correct one.
-- Change settings' section formatting.
-- Redo the Dock icon with Icon Composer.
+- ~~Make sure the settings gear icon is the correct one.~~
+- ~~Change settings' section formatting (done button being with the reset one at the bottom, the question mark icons are incredibly repetitive which is a sign of bad design).~~
 - Use SF Symbols (the app) for the symbols and icons in the menu bar app.
 - Priority on icons (add text only if truly necessary).
+- Redo the Dock icon with Icon Composer.
 - Toggle animations for buttons.
 - When opening the app: make both the input/output boxes unfold in an smooth animated way (see the Wifi menubar item as a reference when we toggle "other networks").
 - "Open from clipboard" button must be at the top.
@@ -67,10 +67,13 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 - Allow for "pinning" the app when openned, i.e. it always stays on top of other windows (fetch the native macos pin icon).
+- Ship prebuilt binaries for quick installation.
+- ~~Add check for updates.~~
 
 ### Bugs (see ./docs/reports/)
 
 - Warnings during installation (B.G.).
+- The default background color must be set to white. And, the default for these options is the transparent one.
 
 ## Acknowledgements
 
