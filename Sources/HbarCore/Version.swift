@@ -1,6 +1,6 @@
 /// The release, as tagged (vX.Y.Z): `hbar --version`, and the `version` key of every
 /// equation's tag. The Homebrew tap's bump.sh checks it against the tag.
-public let version = "0.3.1"
+public let version = "0.4.0"
 
 /// "v0.3.2" or "0.3.2" as numbers, nil for anything else (release tags come from the network).
 public func versionNumbers(_ s: String) -> [Int]? {

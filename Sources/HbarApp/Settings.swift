@@ -268,7 +268,7 @@ struct SettingsView: View {
     }
 
     /// The pane's one help button (HIG Buttons > Help buttons: the system's, at most one per
-    /// window, lower corner of a settings pane; the right one, his call), opening what each
+    /// window, lower corner of a settings pane; the right one here), opening what each
     /// setting does.
     // a popover, not a Help Book (Hbar has none); HelpLink(anchor:) once one exists
     private var helpButton: some View {

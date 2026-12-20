@@ -58,15 +58,15 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ### Backend (functionality-based ideas)
 
-- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with      an "AI" pane in the settings window.
+- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.
 - Clear button + history.
-- Export to png/image format (see wether metadata can be carried with png).
+- Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
   mathematical to make it relatable to mathematicians.
 - Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
-- ~~Allow for "pinning" the app when openned, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
+- ~~Allow for "pinning" the app when opened, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
 - Ship prebuilt binaries for quick installation.
 - ~~Add check for updates.~~
 
@@ -74,7 +74,7 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 - ~~Warnings during installation (B.G.).~~
 - ~~The default background color must be set to white. And, the default for these options is the transparent one.~~
-- ~~When closing the settings, the app must remain openned.~~
+- ~~When closing the settings, the app must remain opened.~~
 
 ## Acknowledgements
 

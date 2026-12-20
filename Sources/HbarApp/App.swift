@@ -37,6 +37,11 @@ enum HbarApp {
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Hbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // HIG the-menu-bar.md:52, 115: Close lives in the File menu. Closes Settings; NSWindow
+        // disables it for the borderless panel, so ⌘W there does nothing, as before.
+        // not done: ⌘W could also close the panel (Panel overriding performClose: to hide)
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
@@ -46,7 +51,7 @@ enum HbarApp {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(withTitle: "Toggle Comment", action: #selector(NSTextView.hbarToggleComment(_:)), keyEquivalent: "/")
         let menu = NSMenu()
-        for sub in [appMenu, edit] { // slot 0 is the application menu
+        for sub in [appMenu, file, edit] { // slot 0 is the application menu
             let item = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
             item.submenu = sub
             menu.addItem(item)
@@ -128,12 +133,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if panel.isVisible { hide(); return }
+        if panel.isVisible {
+            panelBeforeSettings = false // closed on purpose: closing the settings must not bring it back
+            hide()
+            return
+        }
         show()
     }
 
     private func show() {
-        // every opening unfolds from the top row (his call, over motion.md:16)
+        // every opening unfolds from the top row (chosen over motion.md:16)
         place(unfoldFrom: Self.foldedHeight)
         panel.makeKeyAndOrderFront(nil)
         // summon then type: put the cursor in the source editor (the preamble's may sit above it)
@@ -154,19 +163,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private var panelBeforeSettings = false
     private func settingsClosed() {
-        if panelBeforeSettings { show() }
+        // a pinned panel never closed: showing it again would fold it and replay the unfold
+        if panelBeforeSettings && !panel.isVisible { show() }
         panelBeforeSettings = false
     }
 
     @objc func showAbout() { About.show() }
     @objc func checkForUpdates() { Task { await About.checkForUpdates() } }
 
-    /// Placed like the system's Sound menu (measured on a screenshot): top edge at the menu
-    /// bar's bottom; in the screen's right half, right edge 4.5 pt past the item's highlight
-    /// capsule, which the system draws 3.5 pt inside a status item's frame, so 1 pt past the
-    /// frame; in the left half, the mirror image (assumed, not measured). The top edge stays
-    /// fixed, so a taller panel grows downward. The window is larger than the glass by
-    /// `Self.margin` (see backdrop).
+    /// In the top-right corner of the screen that shows the menu bar icon, top edge at the menu
+    /// bar's bottom, wherever the icon is: the system moves and hides menu bar extras
+    /// (the-menu-bar.md:175), and a panel hanging under an icon near the middle (a notched
+    /// display's crowded bar) covered the middle of the screen, where the slide to drop the
+    /// equation on is (popovers.md:10). The top edge stays fixed, so a taller panel grows
+    /// downward. The window is larger than the glass by `Self.margin` (see backdrop).
     ///
     /// Unfolding (every opening, preamble shown or hidden): the window takes the taller of the
     /// two heights at once, and only the glass's height animates, so its edge slides over the
@@ -178,7 +188,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         placedPreamble = model.showPreamble
         if unfolding { return } // the animation's end places again
         let screen = display.visibleFrame
-        let anchor = bar.convertToScreen(button.convert(button.bounds, to: nil))
         // not fittingSize: it would read back hostHeight
         let size = host.intrinsicContentSize
         let from = start ?? glassHeight.constant
@@ -189,8 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // (old layout centred in the new height for ~0.1 s); the clipping view crops it
         hostHeight.constant = max(display.frame.height, size.height)
         glassHeight.constant = animate ? from : size.height
-        let x = anchor.midX > display.frame.midX ? anchor.maxX + 1 - size.width : anchor.minX - 1
-        let glass = NSRect(x: min(max(x, screen.minX + 8), screen.maxX - size.width - 8), y: screen.maxY - tall, width: size.width, height: tall)
+        let glass = NSRect(x: screen.maxX - size.width - Self.edge, y: screen.maxY - tall, width: size.width, height: tall)
         let m = Self.margin
         panel.setFrame(NSRect(x: glass.minX - m, y: glass.minY - m, width: glass.width + 2 * m, height: glass.height + m), display: true)
         panel.invalidateShadow()
@@ -215,6 +223,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var placedPreamble = false
     /// The glass's height when an opening starts: the top row and its padding.
     private static let foldedHeight = 48.0
+
+    /// The glass's right edge from the screen's: on a 1512 pt MacBook display it meets the
+    /// clock's left edge (clock at x 1378-1492, measured), clear of the corner. A fixed distance,
+    /// not the clock's frame: another clock format or screen gives another landmark.
+    private static let edge = 134.0
 
     /// Transparent room around the glass, sides and bottom: the glass draws its own shadow
     /// outside its rounded shape, and a window ending at the glass's edges cut that shadow

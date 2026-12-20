@@ -21,7 +21,7 @@ struct ResizeGrip: View {
                 hovering = inside
                 if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
             }
-            // a grip removed under the pointer (⌘, swaps in the settings) may get no exit event
+            // a grip removed under the pointer may get no exit event
             .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
             // global = window coordinates; the window's top does not move, so they stay put while
             // the panel grows under the pointer (local ones would move with the grip and jitter)

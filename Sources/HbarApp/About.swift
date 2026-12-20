@@ -27,22 +27,36 @@ enum About {
 
     private struct Release: Decodable { let tagName: String; let htmlUrl: String }
 
+    /// What went wrong, and what to do about it (HIG Writing: error messages say what to do).
+    private struct CheckFailed: LocalizedError {
+        let status: Int?
+        var errorDescription: String? {
+            "GitHub's reply was not a release" + (status.map { " (HTTP \($0))" } ?? "") + ". Try again later."
+        }
+    }
+
     /// Asks GitHub for the latest release, only when chosen. Hbar comes from a Homebrew cask
     /// and cannot replace itself: a newer release gets the brew command. The reply is
-    /// untrusted: size-capped, the tag must read as a version, and only a release page of
-    /// this repository is opened.
+    /// untrusted: the download stops past 1 MB (the real one is ~2 KB), the tag must read as a
+    /// version, and only a release page of this repository is opened.
     static func checkForUpdates() async {
         let alert = NSAlert()
         do {
             var request = URLRequest(url: URL(string: "https://api.github.com/repos/antoinedelagrave/hbar/releases/latest")!, timeoutInterval: 15)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            guard status == 200 else { bytes.task.cancel(); throw CheckFailed(status: status) }
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > 1 << 20 { bytes.task.cancel(); throw CheckFailed(status: status) }
+            }
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1 << 20,
-                  let release = try? decoder.decode(Release.self, from: data),
+            guard let release = try? decoder.decode(Release.self, from: data),
                   let newer = isNewer(release.tagName)
-            else { throw URLError(.badServerResponse) }
+            else { throw CheckFailed(status: status) }
             if newer {
                 alert.messageText = "Hbar \(release.tagName.drop { $0 == "v" }) is available."
                 alert.informativeText = "You have \(HbarCore.version). Update it with Homebrew:\n\(upgrade)"
