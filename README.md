@@ -44,20 +44,19 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 
 ## To do
 
-### Frontend
+### Frontend (following Apple's HIG)
 
-- "Open from clipboard" button must be at the top.
+- Make sure the settings gear icon is the correct one.
 - Change settings' section formatting.
 - Redo the Dock icon with Icon Composer.
 - Use SF Symbols (the app) for the symbols and icons in the menu bar app.
-- Follow Apple's developer conventions and styles throughout.
-- Toggle animations.
 - Priority on icons (add text only if truly necessary).
-- When opening the app: make both the input/output boxes unfold in an smooth animated way (see the Wifi menubar item as a reference).
-- Allow for "pinning" the app when openned, i.e. it always stays on top of other windows (fetch the native macos pin icon).
-- Make sure the settings gear icon is the correct one.
+- Toggle animations for buttons.
+- When opening the app: make both the input/output boxes unfold in an smooth animated way (see the Wifi menubar item as a reference when we toggle "other networks").
+- "Open from clipboard" button must be at the top.
+- Verify what is the purpose of the "36pt" wheel... Not so sure we need it.
 
-### Backend
+### Backend (functionality-based ideas)
 
 - Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression.
 - Clear button + history.
@@ -67,6 +66,7 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 - Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
+- Allow for "pinning" the app when openned, i.e. it always stays on top of other windows (fetch the native macos pin icon).
 
 ### Bugs (see ./docs/reports/)
 

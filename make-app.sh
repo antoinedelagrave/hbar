@@ -6,8 +6,16 @@ cd "$(dirname "$0")"
 # Brew's sandbox makes SwiftPM's folders in ~/Library read-only (a warning each). With no
 # dependencies there is nothing to share: keep them in .build.
 spm="--cache-path .build/swiftpm/cache --config-path .build/swiftpm/config --security-path .build/swiftpm/security --manifest-cache local"
+# Swift 6.4 on a Command Line Tools Mac links everything with Xcode-only test search paths:
+# five harmless "ld: warning: search path '.../CommandLineTools/Developer/...' not found"
+# (swiftlang/swift-package-manager#10557, fixed in swift-build #1890, not yet released).
+# Drop exactly those lines, keep swift build's exit status; remove once Swift ships the fix.
+exec 4>&1
 # shellcheck disable=SC2086
-swift build --configuration release $spm "$@"
+status=$({ { s=0; swift build --configuration release $spm "$@" 2>&1 || s=$?; echo "$s" >&3; } |
+	grep --line-buffered -v "ld: warning: search path '[^']*/CommandLineTools/Developer/[^']*' not found" >&4; } 3>&1) || :
+exec 4>&-
+[ "$status" = 0 ] || exit "$status"
 # shellcheck disable=SC2086
 bin=$(swift build --configuration release $spm --show-bin-path "$@")
 version=$(sed -n 's/^public let version = "\(.*\)"$/\1/p' Sources/HbarCore/Version.swift)
