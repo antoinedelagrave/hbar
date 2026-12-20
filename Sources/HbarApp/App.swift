@@ -72,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var settings: SettingsWindow = {
         let s = SettingsWindow(model: model)
         s.onClose = { [weak self] in self?.settingsClosed() }
+        // a pinned panel (.statusBar) would cover the settings: normal level while they are in use
+        s.onFront = { [weak self] front in self?.panel.level = front ? .normal : .statusBar }
         return s
     }()
 

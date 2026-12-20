@@ -11,6 +11,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     /// Called once the window has closed.
     var onClose: () -> Void = {}
+    /// Whether the window is the one in use (main): a pinned panel floats above normal windows,
+    /// so it steps down meanwhile and the settings stay in front of it.
+    var onFront: (Bool) -> Void = { _ in }
 
     init(model: Model) { self.model = model }
 
@@ -69,8 +72,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// A shortcut being recorded stops when the window goes: its key monitor would swallow
     /// keys, with the old shortcut let go.
     func windowDidResignKey(_: Notification) { model.recordingShortcut = false }
+    // main, not key: a sheet (Reset All) takes the keys but leaves the window main
+    func windowDidBecomeMain(_: Notification) { onFront(true) }
+    func windowDidResignMain(_: Notification) { onFront(false) }
     func windowWillClose(_: Notification) {
         model.recordingShortcut = false
+        onFront(false)
         // after the close, so the window is gone before anything else takes the keys
         DispatchQueue.main.async { [self] in onClose() }
     }
