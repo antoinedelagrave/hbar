@@ -51,14 +51,14 @@ The tests run the real engines, so they need MacTeX and the Libertinus fonts (`b
 - ~~Use SF Symbols (the app) for the symbols and icons in the menu bar app.~~
 - ~~Priority on icons (add text only if truly necessary).~~
 - Redo the Dock icon with Icon Composer.
-- Toggle animations for buttons.
-- When opening the app: make both the input/output boxes unfold in an smooth, creamy and silky animated way (see the Wifi menubar item as a reference when we toggle "other networks").
+- ~~Toggle animations for buttons.~~
+- ~~When opening the app: make both the input/output boxes unfold in an smooth, creamy and silky animated way (see the Wifi menubar item as a reference when we toggle "other networks").~~
 - ~~"Open from clipboard" button must be at the top.~~
 - ~~Verify what is the purpose of the "36pt" wheel... Not so sure we need it.~~
 
 ### Backend (functionality-based ideas)
 
-- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression.
+- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with      an "AI" pane in the settings window.
 - Clear button + history.
 - Export to png/image format (see wether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more

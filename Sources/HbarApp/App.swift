@@ -133,7 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func show() {
-        place()
+        // every opening unfolds from the top row (his call, over motion.md:16)
+        place(unfoldFrom: Self.foldedHeight)
         panel.makeKeyAndOrderFront(nil)
         // summon then type: put the cursor in the source editor (the preamble's may sit above it)
         panel.makeFirstResponder(sourceTextView(in: host))
@@ -164,19 +165,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// bar's bottom; in the screen's right half, right edge 4.5 pt past the item's highlight
     /// capsule, which the system draws 3.5 pt inside a status item's frame, so 1 pt past the
     /// frame; in the left half, the mirror image (assumed, not measured). The top edge stays
-    /// fixed, so a taller panel grows downward; no animation. The window is larger than the
-    /// glass by `Self.margin` (see backdrop).
-    private func place() {
+    /// fixed, so a taller panel grows downward. The window is larger than the glass by
+    /// `Self.margin` (see backdrop).
+    ///
+    /// Unfolding (every opening, preamble shown or hidden): the window takes the taller of the
+    /// two heights at once, and only the glass's height animates, so its edge slides over the
+    /// content (popovers.md:17; an animated NSTextView height left stale lines). Any other
+    /// change (grips, error line) is one step.
+    private func place(unfoldFrom start: Double? = nil) {
         guard let button = item.button, let bar = button.window, let display = bar.screen ?? NSScreen.main else { return }
+        let preambleToggled = model.showPreamble != placedPreamble
+        placedPreamble = model.showPreamble
+        if unfolding { return } // the animation's end places again
         let screen = display.visibleFrame
         let anchor = bar.convertToScreen(button.convert(button.bounds, to: nil))
-        let size = host.fittingSize
+        // not fittingSize: it would read back hostHeight
+        let size = host.intrinsicContentSize
+        let from = start ?? glassHeight.constant
+        let animate = (start != nil || preambleToggled) && abs(size.height - from) > 0.5
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let tall = animate ? max(from, size.height) : size.height
+        // fixed and large: a size change reaching SwiftUI mid-animation threw the content off
+        // (old layout centred in the new height for ~0.1 s); the clipping view crops it
+        hostHeight.constant = max(display.frame.height, size.height)
+        glassHeight.constant = animate ? from : size.height
         let x = anchor.midX > display.frame.midX ? anchor.maxX + 1 - size.width : anchor.minX - 1
-        let glass = NSRect(x: min(max(x, screen.minX + 8), screen.maxX - size.width - 8), y: screen.maxY - size.height, width: size.width, height: size.height)
+        let glass = NSRect(x: min(max(x, screen.minX + 8), screen.maxX - size.width - 8), y: screen.maxY - tall, width: size.width, height: tall)
         let m = Self.margin
         panel.setFrame(NSRect(x: glass.minX - m, y: glass.minY - m, width: glass.width + 2 * m, height: glass.height + m), display: true)
         panel.invalidateShadow()
+        guard animate else { return }
+        unfolding = true
+        panel.contentView?.layoutSubtreeIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.unfoldDuration
+            let c = Motion.curve.map(Float.init)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3])
+            glassHeight.animator().constant = size.height
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                self?.unfolding = false
+                self?.place() // the final height, window included
+            }
+        }
     }
+    private var glassHeight: NSLayoutConstraint!
+    private var hostHeight: NSLayoutConstraint!
+    private var unfolding = false
+    private var placedPreamble = false
+    /// The glass's height when an opening starts: the top row and its padding.
+    private static let foldedHeight = 48.0
 
     /// Transparent room around the glass, sides and bottom: the glass draws its own shadow
     /// outside its rounded shape, and a window ending at the glass's edges cut that shadow
@@ -188,11 +226,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The panel's background: regular Liquid Glass, as on the system's menu bar extras
     /// (HIG Materials: the regular variant for popovers); before macOS 26, the popover
     /// material. Corners 16 pt, measured on the Sound menu. Inset by `margin` in a
-    /// transparent container.
-    private func backdrop(around content: NSView) -> NSView {
+    /// transparent container. The content hangs from the top of a clipping view, taller than
+    /// the glass (place): the glass can be shorter while it unfolds.
+    private func backdrop(around host: NSView) -> NSView {
         let radius = 16.0
         let m = Self.margin
         let container = NSView()
+        let content = NSView()
+        content.clipsToBounds = true
+        host.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(host)
+        hostHeight = host.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            host.topAnchor.constraint(equalTo: content.topAnchor),
+            hostHeight,
+        ])
         let backdrop: NSView
         if #available(macOS 26, *) {
             let glass = NSGlassEffectView()
@@ -224,11 +274,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // margins recomputed from a 0x0 container put the glass 24 pt off, as wide as the window
         backdrop.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(backdrop)
+        glassHeight = backdrop.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             backdrop.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: m),
             backdrop.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -m),
             backdrop.topAnchor.constraint(equalTo: container.topAnchor),
-            backdrop.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -m),
+            glassHeight,
         ])
         return container
     }
@@ -296,6 +347,9 @@ final class Model {
     var openError: String?
     /// The panel stays open when another window takes the keys. For this run only, not saved.
     var pinned = false
+    /// The preamble editor is open. Here rather than in the view: the app delegate unfolds the
+    /// panel when it changes. Not saved.
+    var showPreamble = false
     /// RegisterEventHotKey refused the shortcut; the status item still opens the panel.
     var hotKeyFailed = false
     /// The global shortcut that shows and hides the panel; saved, and registered again on change.
@@ -480,12 +534,17 @@ final class Model {
 
 struct EditorView: View {
     @Bindable var model: Model
-    @ViewState private var showPreamble = false
     /// Box heights, dragged by their grips and remembered.
     @AppStorage("sourceHeight") private var sourceHeight = 150.0
     @AppStorage("previewHeight") private var previewHeight = 170.0
     @AppStorage("preambleHeight") private var preambleHeight = 180.0
     @Environment(\.colorScheme) private var scheme
+    /// HIG accessibility.md:96: no motion under Reduce Motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modeSelection
+    @Namespace private var backgroundSelection
+    private var toggle: Animation? { reduceMotion ? nil : Motion.toggle }
+    private var unfold: Animation? { reduceMotion ? nil : Motion.unfold }
     /// Between neighbouring icon buttons: the HIG gives no macOS value, and SwiftUI's default 8
     /// read as wide. Groups split by a divider keep the default around it.
     private static let iconSpacing = 6.0
@@ -494,10 +553,14 @@ struct EditorView: View {
         editor
             .padding(12)
             .frame(width: 560)
+            // the hosting view is taller than the content (place): content stays at the top
+            // instead of centring
+            .frame(maxHeight: .infinity, alignment: .top)
             .font(Theme.ui)
             .foregroundStyle(Theme.text)
-            // no animations (outermost): the panel resizes in one step, and
-            // an animated layout inside it slid, and left stale lines in the preamble's NSTextView
+            // no animation unless a control asks for one below (`.animation(_:value:)` wins,
+            // being nearer): the panel resizes in one step on everything else, and an animated
+            // NSTextView height left stale lines in the preamble's editor
             .transaction { $0.animation = nil }
             .task(id: model.job) { await model.render(model.job) }
             .dropDestination(for: URL.self) { urls, _ in
@@ -526,17 +589,20 @@ struct EditorView: View {
             code
             display
         }
+        // the preamble unrolls and the boxes below slide down, with the glass's edge (place)
+        .animation(unfold, value: model.showPreamble)
     }
 
     private var code: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 // the whole label toggles, not only the chevron
-                Button { showPreamble.toggle() } label: {
+                Button { model.showPreamble.toggle() } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right")
                             .imageScale(.small)
-                            .rotationEffect(.degrees(showPreamble ? 90 : 0))
+                            .rotationEffect(.degrees(model.showPreamble ? 90 : 0))
+                            .animation(toggle, value: model.showPreamble)
                         Text("Preamble")
                     }
                     .foregroundStyle(Theme.textMuted)
@@ -559,6 +625,9 @@ struct EditorView: View {
                         // inside the label: Chip's own foreground style would win over one outside
                         Label("Pin", systemImage: model.pinned ? "pin.fill" : "pin")
                             .foregroundStyle(model.pinned ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Theme.text))
+                            // speed 2: the replace effect's own pace took ~0.5 s, slow next to the other toggles
+                            .contentTransition(.symbolEffect(.replace, options: .speed(2))) // HIG motion.md:18
+                            .animation(toggle, value: model.pinned)
                     }
                     .accessibilityAddTraits(model.pinned ? .isSelected : [])
                     .help(model.pinned ? "Pinned: stays open over other windows" : "Keep open over other windows")
@@ -579,11 +648,12 @@ struct EditorView: View {
                     Button("Use mine", action: model.useOwnPreamble).buttonStyle(Chip(selected: true))
                 }
             }
-            if showPreamble {
+            if model.showPreamble {
                 CodeEditor(text: $model.preamble)
                     .card()
                     .frame(height: preambleHeight)
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
+                    .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
             CodeEditor(text: $model.source, identifier: .source)
                 .overlay { if model.source.isEmpty { hint(modeHint) } }
@@ -599,9 +669,12 @@ struct EditorView: View {
                 HStack(spacing: 2) {
                     ForEach(Mode.allCases, id: \.self) { mode in
                         Button(String(describing: mode)) { model.mode = mode }
-                            .buttonStyle(Chip(selected: model.mode == mode))
+                            .buttonStyle(Chip(selected: model.mode == mode, segmented: true))
+                            .matchedGeometryEffect(id: mode, in: modeSelection)
                     }
                 }
+                .selectionCard(model.mode, in: modeSelection)
+                .animation(toggle, value: model.mode)
                 .padding(2)
                 .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
                 Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
@@ -639,7 +712,8 @@ struct EditorView: View {
                 NSColorPanel.shared.orderOut(nil)
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(Chip(selected: !model.backgroundIsColour))
+            .buttonStyle(Chip(selected: !model.backgroundIsColour, segmented: true))
+            .matchedGeometryEffect(id: false, in: backgroundSelection)
             .help("Transparent background")
             Button {
                 model.backgroundIsColour = true
@@ -655,10 +729,13 @@ struct EditorView: View {
                     .frame(width: 14, height: 14)
                     .frame(width: 18, height: 14)
             }
-            .buttonStyle(Chip(selected: model.backgroundIsColour))
+            .buttonStyle(Chip(selected: model.backgroundIsColour, segmented: true))
+            .matchedGeometryEffect(id: true, in: backgroundSelection)
             .accessibilityLabel("Background colour")
             .help("Coloured background; click to choose the colour")
         }
+        .selectionCard(model.backgroundIsColour, in: backgroundSelection)
+        .animation(toggle, value: model.backgroundIsColour)
         .padding(2)
         .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
     }
@@ -710,22 +787,58 @@ struct Input: ViewModifier {
 }
 
 /// Buttons in the theme's font: native ones ignore SwiftUI's font. Selected = card, else flat.
+/// In a segmented group (`segmented`) the group draws one card behind every segment
+/// (`selectionCard`), so it can slide under the labels to the newly selected one.
 struct Chip: ButtonStyle {
     let selected: Bool
-    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, selected: selected) }
+    var segmented = false
+    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, selected: selected, card: selected && !segmented) }
 
     private struct Label: View {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
+        let card: Bool
         @Environment(\.isEnabled) private var enabled
         var body: some View {
             configuration.label
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
                 .foregroundStyle(selected ? Theme.text : Theme.textMuted)
-                .background { if selected { Color.clear.cardBackground(radius: 5) } }
+                .background { if card { Color.clear.cardBackground(radius: 5) } }
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
                 .contentShape(Rectangle())
         }
     }
+}
+
+extension View {
+    /// A segmented group's selected card: one shape, behind all segments, on the segment
+    /// registered under `selected` (`.matchedGeometryEffect(id:in:)` on each), so it slides there
+    /// as a native segmented control's does. Drawn per chip, it passed over the labels.
+    func selectionCard(_ selected: some Hashable, in group: Namespace.ID) -> some View {
+        background {
+            Color.clear.cardBackground(radius: 5)
+                .matchedGeometryEffect(id: selected, in: group, isSource: false)
+        }
+    }
+}
+
+/// Shows its content from the top down without resizing it (a mask grows), so an NSTextView
+/// inside keeps its size: animating its height left stale lines.
+private struct Unroll: ViewModifier {
+    let shown: Double
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) { Rectangle().scaleEffect(x: 1, y: shown, anchor: .top) }
+    }
+}
+
+/// Short and precise (HIG motion.md:15), and skipped under Reduce Motion (accessibility.md:96).
+/// The unfold's curve is shared by SwiftUI (the preamble unrolling) and Core Animation (the
+/// glass's edge, AppDelegate.place), so both move together. It starts slowly: the glass starts
+/// a run-loop turn after SwiftUI, a gap a fast start would show.
+enum Motion {
+    static let toggle = Animation.snappy(duration: 0.2)
+    static let unfoldDuration = 0.3
+    static let curve = [0.4, 0.0, 0.2, 1.0]
+    static let unfold = Animation.timingCurve(curve[0], curve[1], curve[2], curve[3], duration: unfoldDuration)
 }
