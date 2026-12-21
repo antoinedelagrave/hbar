@@ -235,26 +235,37 @@ let fixture = URL(fileURLWithPath: #filePath)
     let stop = RenderStop()
     let start = ContinuousClock.now
     let running = Task.detached { try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options, stop: stop) }
-    try await Task.sleep(for: .seconds(1))
+    // TeX started: a stop before that would prove nothing about the kill
+    while !stop.isRunning, ContinuousClock.now - start < .seconds(10) { try await Task.sleep(for: .milliseconds(20)) }
+    try #require(stop.isRunning)
+    try await Task.sleep(for: .milliseconds(300))
+    let stopped = ContinuousClock.now
     stop.stop()
     await #expect(throws: CancellationError.self) { try await running.value }
-    #expect(ContinuousClock.now - start < .seconds(5))
+    #expect(ContinuousClock.now - stopped < .seconds(3))
     #expect(throws: CancellationError.self) { try render(Equation(source: "x"), stop: stop) }
+}
+
+/// A job folder holding `eq.tex` for `source`, under the real temporary path (the sandbox
+/// matches /private/var/..., not /var/...), and a pdflatex process for it as a render starts it.
+private func texJob(_ source: String, timeout: Double) throws -> (dir: URL, process: Process) {
+    let tmp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+    defer { free(tmp) }
+    let dir = URL(fileURLWithPath: String(cString: tmp)).appendingPathComponent("hbar-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Equation(source: source).document.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
+    let options = CompileOptions()
+    let p = sandboxedProcess(URL(fileURLWithPath: options.texBin).appendingPathComponent("pdflatex"), try options.arguments(),
+                             in: dir, texBin: options.texBin, timeout: timeout)
+    return (dir, p)
 }
 
 /// TeX carries its own CPU limit: a looping render whose parent quit or crashed (so no timeout
 /// fires) stops by itself. Before, three such pdflatex were still at full CPU minutes after
 /// their parent had exited. Started here exactly as a render starts it, with nobody watching.
 @Test func texLimitsItself() throws {
-    let tmp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
-    defer { free(tmp) }
-    let dir = URL(fileURLWithPath: String(cString: tmp)).appendingPathComponent("hbar-test-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let (dir, p) = try texJob("\\loop\\iftrue\\repeat", timeout: 1)
     defer { try? FileManager.default.removeItem(at: dir) }
-    try Equation(source: "\\loop\\iftrue\\repeat").document.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
-    let options = CompileOptions()
-    let p = sandboxedProcess(URL(fileURLWithPath: options.texBin).appendingPathComponent("pdflatex"), try options.arguments(),
-                             in: dir, texBin: options.texBin, timeout: 1)
     try p.run()
     let pid = p.processIdentifier
     defer { kill(-pid, SIGKILL) } // the test failing must not leave a loop behind
@@ -262,6 +273,21 @@ let fixture = URL(fileURLWithPath: #filePath)
     while p.isRunning, ContinuousClock.now - start < .seconds(10) { Thread.sleep(forTimeInterval: 0.05) }
     try #require(!p.isRunning) // terminationReason on a running process raises
     #expect(p.terminationReason == .uncaughtSignal && p.terminationStatus == SIGXCPU)
+}
+
+/// Started by something that already set a lower CPU limit (`ulimit -t 5` in a shell before
+/// `hbar render`), TeX still runs: raising the limit fails, and TeX keeps the lower one. With
+/// `ulimit ... &&` every render failed ("pdflatex failed (exit 1)").
+@Test func texRunsUnderALowerLimit() throws {
+    let (dir, p) = try texJob("x", timeout: 10)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let inner = [p.executableURL!.path] + (p.arguments ?? [])
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", "ulimit -t 5; exec \"$0\" \"$@\""] + inner
+    try p.run()
+    p.waitUntilExit()
+    #expect(p.terminationStatus == 0)
+    #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("eq.pdf").path))
 }
 
 /// The reader's scans stay linear: a file of tag openers, or of streams without an endstream,

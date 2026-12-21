@@ -97,7 +97,7 @@ public enum Repair {
         for _ in 0..<3 {
             guard let fixed = ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
             current.source = fixed
-            guard let next = await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
+            guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
             failure = next
             try Task.checkCancellation()
         }
@@ -110,7 +110,7 @@ public enum Repair {
             for source in pair {
                 var e = eq
                 e.source = source
-                if await self.failure(of: e, options: options) == nil { readings.append(Proposal(equation: e, byModel: false)) }
+                if try await self.failure(of: e, options: options) == nil { readings.append(Proposal(equation: e, byModel: false)) }
             }
             // the first reading keeps every letter; without it the pair is wrong
             if readings.first?.equation.source == pair.first { return readings }
@@ -122,7 +122,7 @@ public enum Repair {
         if let first = answer.first, let pair = pairs?.first(where: { $0.first == first.equation.source }), pair.count > 1 {
             var other = eq
             other.source = pair[1]
-            if await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
+            if try await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
         }
         return answer
     }
@@ -139,20 +139,29 @@ public enum Repair {
         return NSRange(location: prefix, length: b.count - prefix - suffix)
     }
 
-    /// The source without the references TeX could not resolve, if that compiles.
+    /// The source without the references TeX could not resolve, if that compiles; nil when
+    /// cancelled too.
     public static func withoutReferences(_ eq: Equation, keys: [String], options: CompileOptions = CompileOptions()) async -> Proposal? {
         var e = eq
         e.source = removingReferences(eq.source, keys: Set(keys))
-        guard e.source != eq.source, await failure(of: e, options: options) == nil else { return nil }
+        guard e.source != eq.source else { return nil }
+        do {
+            guard try await failure(of: e, options: options) == nil else { return nil }
+        } catch {
+            return nil
+        }
         return Proposal(equation: e, byModel: false)
     }
 
-    /// TeX's error for `eq`, nil when it compiles. A cancelled repair (an edit) kills the render.
-    private static func failure(of eq: Equation, options: CompileOptions) async -> TeXError? {
+    /// TeX's error for `eq`, nil when it compiles. A cancelled repair (an edit) kills the render
+    /// and throws CancellationError: a stopped render is no answer about the source.
+    private static func failure(of eq: Equation, options: CompileOptions) async throws -> TeXError? {
         let stop = RenderStop()
-        return await withTaskCancellationHandler {
-            await Task.detached {
-                do { _ = try render(eq, options: options, stop: stop); return nil } catch { return error as? TeXError ?? TeXError(summary: "\(error)", log: "") }
+        return try await withTaskCancellationHandler {
+            try await Task.detached {
+                do { _ = try render(eq, options: options, stop: stop); return nil }
+                catch let cancelled as CancellationError { throw cancelled }
+                catch { return error as? TeXError ?? TeXError(summary: "\(error)", log: "") }
             }.value
         } onCancel: { stop.stop() }
     }
@@ -173,7 +182,7 @@ public enum Repair {
             try Task.checkCancellation()
             var fixed = eq
             fixed.source = source
-            if await failure(of: fixed, options: options) == nil { proposals.append(Proposal(equation: fixed, byModel: true)) }
+            if try await failure(of: fixed, options: options) == nil { proposals.append(Proposal(equation: fixed, byModel: true)) }
         }
         try Task.checkCancellation()
         return proposals
@@ -185,15 +194,29 @@ public enum Repair {
     // MARK: rules
 
     static let displayEnvironments = "equation|align|gather|multline|flalign|alignat|eqnarray|displaymath"
-    // computed: a Regex is not Sendable, so it cannot be a stored static. Each eats the spaces
-    // before it, so a removal leaves no double space
-    static var numbering: Regex<Substring> { /[ \t]*(?:\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z]))/ }
+    // computed: a Regex is not Sendable, so it cannot be a stored static. Removed through
+    // `removing`, which also takes the spaces before each, so no double space is left
+    static var numbering: Regex<Substring> { /\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])/ }
     /// Reference and citation commands (\href, a link, is neither).
     static let referenceNames = "(?:eq|page|auto|name|c|C|v|V|cpage|Cpage)?ref|[A-Za-z]*cite[A-Za-z]*"
     // every bracket class excludes its opener too, here and in `packages`: an unclosed `[` or `{`
     // then stops at the next one instead of scanning to the end for each (quadratic)
     static var reference: Regex<(Substring, Substring, Substring)> {
-        try! Regex(#"[ \t]*~?\\("# + referenceNames + #")\*?(?:\[[^\[\]]*\]){0,2}\{([^{}]*)\}"#, as: (Substring, Substring, Substring).self)
+        try! Regex(#"~?\\("# + referenceNames + #")\*?(?:\[[^\[\]]*\]){0,2}\{([^{}]*)\}"#, as: (Substring, Substring, Substring).self)
+    }
+
+    /// `source` without `ranges` (in order, not overlapping) and without the spaces and tabs
+    /// just before each, so a removal leaves no double space. Not a leading `[ \t]*` in the
+    /// patterns: every start inside a run of blanks rescanned the run (40,000 spaces before a
+    /// non-matching `x \tag{1}`: 80 s), and Swift Regex has no lookbehind to prevent it.
+    static func removing(_ ranges: [Range<String.Index>], from source: String) -> String {
+        var out = "", last = source.startIndex
+        for r in ranges {
+            out += source[last..<r.lowerBound]
+            while let c = out.last, c == " " || c == "\t" { out.removeLast() }
+            last = r.upperBound
+        }
+        return out + source[last...]
     }
 
     /// One mechanical fix for the error, or nil when no rule applies.
@@ -211,7 +234,8 @@ public enum Repair {
         if mode != .text, error.contains("allowed only in paragraph mode") || error.contains("Bad math environment delimiter")
             || error.contains("Erroneous nesting of equation structures"),
            let (range, name, content) = pastedEnvironment(in: source) {
-            var body = content.replacing(numbering, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let inner = String(content)
+            var body = removing(inner.matches(of: numbering).map(\.range), from: inner).trimmingCharacters(in: .whitespacesAndNewlines)
             if mode != .align, body.contains("&") || body.contains("\\\\") {
                 let wrapper = name.hasPrefix("gather") || name.hasPrefix("multline") ? "gathered" : "aligned"
                 body = "\\begin{\(wrapper)} \(body) \\end{\(wrapper)}"
@@ -221,7 +245,7 @@ public enum Repair {
         // numbering: nothing is numbered in a formula on its own
         if error.contains("\\tag") || error.contains("\\label") || error.contains("\\nonumber") || error.contains("\\notag"),
            source.contains(numbering) {
-            return source.replacing(numbering, with: "")
+            return removing(source.matches(of: numbering).map(\.range), from: source)
         }
         // a double superscript: a power of a power, {x^2}^3 (the tower x^{2^3} would need braces
         // the author left out); the base may be a command, taken whole (\alpha, not its a)
@@ -232,7 +256,7 @@ public enum Repair {
         // a reference command that is not defined here (\cref without cleveref): nothing to refer to
         if error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
            name.dropFirst().wholeMatch(of: try! Regex(referenceNames)) != nil {
-            let fixed = source.replacing(reference) { $0.output.1 == name.dropFirst() ? "" : $0.output.0 }
+            let fixed = removing(source.matches(of: reference).filter { $0.output.1 == name.dropFirst() }.map(\.range), from: source)
             return fixed != source ? fixed : nil
         }
         return nil
@@ -258,10 +282,9 @@ public enum Repair {
 
     /// The source with \ref-like and \cite-like commands removed when all their keys are in `keys`.
     static func removingReferences(_ source: String, keys: Set<String>) -> String {
-        source.replacing(reference) { m in
-            let refs = m.output.2.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            return refs.allSatisfy(keys.contains) ? "" : m.output.0
-        }
+        removing(source.matches(of: reference).filter { m in
+            m.output.2.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.allSatisfy(keys.contains)
+        }.map(\.range), from: source)
     }
 
     /// The command TeX could not find: the last control word of the error's context line.
@@ -322,7 +345,8 @@ public enum Repair {
             text = text.replacingCharacters(in: range, with: "") as NSString
         }
         var names: [String] = []
-        for m in (text as String).matches(of: /\\(?:usepackage|RequirePackage)\s*(?:\[[^\[\]]*\])?\s*\{([^{}]*)\}/) {
+        // one \s* before the brace: two around an optional group re-split every run of blanks
+        for m in (text as String).matches(of: /\\(?:usepackage|RequirePackage)\s*(?:\[[^\[\]]*\]\s*)?\{([^{}]*)\}/) {
             for name in m.1.split(separator: ",") {
                 let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !n.isEmpty, !names.contains(n) { names.append(n) }

@@ -129,6 +129,24 @@ import Testing
     #expect(Repair.removingReferences(#"By \cite[see][p.~2]{b}."#, keys: ["b"]) == "By.")
 }
 
+/// A run of blanks before something that does not match: every start inside the run rescanned
+/// it (`[ \t]*` leading the patterns), 21 s for numbering and 7 s for references at 20,000
+/// spaces, on a Repair press over a reopened source. The removals still take the spaces before.
+@Test func repairScansAreLinearOnBlanks() {
+    func timed(_ work: () -> Void) -> Duration {
+        let start = ContinuousClock.now
+        work()
+        return ContinuousClock.now - start
+    }
+    let blanks = String(repeating: " ", count: 20000)
+    #expect(timed { _ = Repair.ruleFix(blanks + #"x \tag{1}"#, mode: .display, error: #"! Package amsmath Error: \tag not allowed here."#) } < .seconds(2))
+    #expect(timed { _ = Repair.removingReferences(blanks + #"x \ref{a}"#, keys: ["a"]) } < .seconds(2))
+    #expect(timed { _ = Repair.packages(in: #"\usepackage"# + blanks + "x") } < .seconds(2))
+    #expect(Repair.ruleFix(#"a \tag{1}  \label{x}\notag b"#, mode: .display, error: #"\tag"#) == "a b")
+    #expect(Repair.removingReferences("x \t~\\ref{a} y \\cite{b}", keys: ["a"]) == #"x y \cite{b}"#)
+    #expect(Repair.packages(in: #"\usepackage [opt] {a}\usepackage{b}"#) == ["a", "b"])
+}
+
 /// \ref and \cite compile and print ??: the log names them, the rule removes them.
 @Test func unresolvedReferencesAreFoundAndRemoved() async throws {
     let eq = Equation(source: #"By Eq.~\ref{eq:two} and \cite{knuth,lamport}, $x=y$."#, mode: .text)

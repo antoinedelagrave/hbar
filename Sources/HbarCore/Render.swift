@@ -57,7 +57,8 @@ func compile(_ tex: String, options: CompileOptions, stop: RenderStop? = nil) th
     guard FileManager.default.isExecutableFile(atPath: binary.path) else {
         throw TeXError(summary: "\(engine) not found in \(options.texBin) (install MacTeX, or fix the TeX folder in settings)", log: "")
     }
-    let timeout = min(max(options.timeout, 1), 120)
+    // not finite (only reachable by calling HbarCore directly): the default, never a NaN deadline
+    let timeout = options.timeout.isFinite ? min(max(options.timeout, 1), 120) : CompileOptions().timeout
     guard FileManager.default.isExecutableFile(atPath: sandboxExec) else {
         throw TeXError(summary: "\(sandboxExec) is missing: Hbar does not run TeX unsandboxed", log: "")
     }
@@ -115,10 +116,11 @@ func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin:
     let home = realPath(FileManager.default.homeDirectoryForCurrentUser.path)
     let p = Process()
     // sh sets the limit and execs sandbox-exec (same pid, so still the group leader); the
-    // command comes through "$0" "$@", never through the shell's parser
+    // command comes through "$0" "$@", never through the shell's parser. `;`, not `&&`: under a
+    // lower inherited limit `ulimit` fails, and TeX must still run (that limit then bounds it)
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
     // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
-    p.arguments = ["-c", "ulimit -t \(Int(timeout.rounded(.up))) && exec \"$0\" \"$@\"", sandboxExec,
+    p.arguments = ["-c", "ulimit -t \(Int(timeout.rounded(.up))) 2>/dev/null; exec \"$0\" \"$@\"", sandboxExec,
                    "-p", sandboxProfile,
                    "-D", "HOME=\(home)", "-D", "JOB=\(dir.path)",
                    "-D", "TEXROOT=\(texRoot(binDir: realPath(texBin), denied: [home] + privateRoots + [userTempRoot]))",
@@ -127,6 +129,8 @@ func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin:
                    binary.path] + arguments
     p.currentDirectoryURL = dir
     var env = ProcessInfo.processInfo.environment
+    // an exported bash function named ulimit would replace the builtin and skip the limit
+    env = env.filter { !$0.key.hasPrefix("BASH_FUNC_") }
     // apps launched from Finder do not inherit the shell's PATH; engines call kpsewhich, xdvipdfmx
     env["PATH"] = texBin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
     env["TMPDIR"] = dir.path // helpers such as mktexpk write their temporary files there
@@ -140,7 +144,7 @@ func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin:
 /// Stops a render from another thread, for a front end whose input changed meanwhile: `stop()`
 /// kills TeX's process group at once (helpers included), or keeps TeX from starting, and the
 /// render throws CancellationError. Without it a stale render ran to its end, TeX up to the
-/// timeout, one more per pause in typing.
+/// timeout, one more per pause in typing. One stop per render: it remembers one TeX process.
 public final class RenderStop: @unchecked Sendable {
     private let lock = NSLock()
     /// kill(2)'s target while TeX runs: minus the group's id, or the pid.
@@ -157,6 +161,9 @@ public final class RenderStop: @unchecked Sendable {
     }
 
     var isStopped: Bool { lock.withLock { stopped } }
+
+    /// TeX is running (for tests: stop it mid-render, not before it starts).
+    var isRunning: Bool { lock.withLock { target != nil } }
 
     /// TeX is running as `target`; false when stop() came first, so the caller kills it.
     func started(_ target: pid_t) -> Bool {
