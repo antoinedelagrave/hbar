@@ -20,8 +20,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show() {
         let window = window ?? make()
         self.window = window
+        if !window.isVisible { centre(window) }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// At each opening, the system's placement: centred horizontally, somewhat above the
+    /// middle (`NSWindow.center()`); left where it is if already open, since the person may
+    /// have moved it.
+    private func centre(_ window: NSWindow) {
+        window.layoutIfNeeded() // the selected pane's height first: a fresh window is 500 x 580
+        window.center()
     }
 
     private func make() -> NSWindow {
@@ -32,41 +41,77 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             // controller sizes the window only on a pane switch, and the hosting view's own
             // sizing grew the window for an open font list and never shrank it back (nor did
             // a hosting view's intrinsic-size changes fire inside the tab view)
-            let host = NSHostingController(rootView: SettingsView(model: model, pane: pane))
-            host.sizingOptions = []
+            let host = PaneController(SettingsView(model: model, pane: pane))
             host.title = pane.rawValue // the window title follows the selected pane's
-            host.preferredContentSize = host.sizeThatFits(in: NSSize(width: 560, height: 10_000)) // for pane switches
-            host.rootView = SettingsView(model: model, pane: pane) { [weak self, weak host] height in
+            host.host.rootView = SettingsView(model: model, pane: pane) { [weak self, weak host] height in
                 guard let self, let host else { return }
-                host.preferredContentSize.height = height
+                host.height = height
                 self.fit(host)
             }
+            // laid out once now, so every pane reports its height (onHeight) before its first
+            // switch: the tab controller sizes the window from it in one step. Unmeasured, the
+            // first visit kept the previous pane's height, then corrected it. The width must be
+            // set too: at 0 the tab controller ignores the size.
+            host.preferredContentSize = NSSize(width: 560, height: 0)
+            host.view.frame.size = NSSize(width: 560, height: 2000)
+            host.view.layoutSubtreeIfNeeded()
             let item = NSTabViewItem(viewController: host)
             item.label = pane.rawValue
             item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
             tabs.addTabViewItem(item)
         }
         tabs.selectedTabViewItemIndex = min(UserDefaults.standard.integer(forKey: Panes.key), SettingsPane.allCases.count - 1)
-        let window = NSWindow(contentViewController: tabs)
+        let window = Frame(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
-        if !window.setFrameUsingName("Settings") { window.center() }
-        window.setFrameAutosaveName("Settings")
         return window
     }
 
-    /// The window to the selected pane's height, top edge fixed, in one step.
-    private func fit(_ controller: NSViewController) {
+    /// The window to the selected pane's height, top edge fixed, on the panel's unfold curve
+    /// (a font list opening or closing); in one step under Reduce Motion.
+    private func fit(_ pane: PaneController) {
         guard let window, let tabs = window.contentViewController as? NSTabViewController,
-              tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController === controller,
-              let content = window.contentView else { return }
-        let dh = controller.preferredContentSize.height - content.frame.height
-        guard abs(dh) >= 0.5 else { return }
+              tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController === pane,
+              let content = window.contentView else {
+            pane.preferredContentSize.height = pane.height // a hidden pane: for the next switch
+            return
+        }
+        let dh = pane.height - content.frame.height
         var frame = window.frame
         frame.origin.y -= dh
         frame.size.height += dh
-        window.setFrame(frame, display: true)
+        guard abs(dh) >= 0.5, window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            pane.preferredContentSize.height = pane.height
+            if abs(dh) >= 0.5 { window.setFrame(frame, display: true) }
+            return
+        }
+        // the tab view takes preferredContentSize at once: set at the end, and follows the
+        // window meanwhile (windowDidResize)
+        resizes += 1
+        let run = resizes
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.unfoldDuration
+            let c = Motion.curve.map(Float.init)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3])
+            window.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self, weak pane] in
+            Task { @MainActor in
+                guard let self, let pane, run == self.resizes else { return } // a newer one runs
+                self.resizes = 0
+                pane.preferredContentSize.height = pane.height
+            }
+        }
+    }
+    /// Counts fit's animations; 0 when none runs.
+    private var resizes = 0
+
+    /// While fit animates, the selected pane's size follows the window, so the tab view does
+    /// not jump to the end height and show the pane's bottom first.
+    func windowDidResize(_: Notification) {
+        guard resizes > 0, let window, let tabs = window.contentViewController as? NSTabViewController,
+              let content = window.contentView else { return }
+        tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController?.preferredContentSize.height = content.frame.height
     }
 
     /// A shortcut being recorded stops when the window goes: its key monitor would swallow
@@ -94,6 +139,50 @@ private final class Panes: NSTabViewController {
     }
 }
 
+/// The settings window itself: a click outside a field ends its editing (see NSWindow).
+private final class Frame: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        endEditingOnClickOutside(event)
+        super.sendEvent(event)
+    }
+}
+
+/// A pane: its SwiftUI view hangs from the top of a clipping view at a fixed, tall height, so a
+/// window resizing over several frames slides its bottom edge over the pane. A hosting view
+/// following the window's height got its new size before SwiftUI laid out again: the old
+/// layout showed centred in the new height, rows sliding under the toolbar.
+private final class PaneController: NSViewController {
+    let host: NSHostingView<SettingsView>
+    /// The pane's height as laid out (SettingsView.onHeight).
+    var height = 0.0
+    init(_ root: SettingsView) {
+        host = NSHostingView(rootView: root)
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder _: NSCoder) { fatalError("not used") }
+
+    override func loadView() {
+        let clip = Flipped()
+        clip.clipsToBounds = true
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = false
+        clip.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            host.topAnchor.constraint(equalTo: clip.topAnchor),
+            host.heightAnchor.constraint(equalToConstant: 2000), // taller than any pane
+        ])
+        view = clip
+    }
+
+    /// Origin at the top: the pane stays there while the window resizes, even between two
+    /// layout passes (a plain view kept it at the bottom-edge distance meanwhile).
+    private final class Flipped: NSView {
+        override var isFlipped: Bool { true }
+    }
+}
+
 enum SettingsPane: String, CaseIterable {
     case general = "General", compilation = "Compilation", fonts = "Fonts"
 
@@ -114,6 +203,8 @@ struct SettingsView: View {
     /// Which font list is open ("text", "math"), so only one is and Esc closes it.
     @ViewState private var openPicker: String?
     @ViewState private var showHelp = false
+    /// HIG accessibility.md:96: no motion under Reduce Motion.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -122,18 +213,25 @@ struct SettingsView: View {
             case .compilation: compilation
             case .fonts: fontFields
             }
-            HStack {
-                if pane == .general {
+            if pane == .general {
+                // symbol in the rows' symbol column, button in their controls' column
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    labelColumn("Defaults", symbol: "arrow.counterclockwise")
                     // no ellipsis: the confirmation asks for no more input (HIG Buttons, Menus)
                     Button("Reset All", action: confirmReset)
                         .buttonStyle(Chip(selected: true))
                         .disabled(model.settingsAreDefault)
                 }
+            }
+            // its own row on every pane, so it sits as far below the last setting everywhere
+            HStack {
                 if pane == .compilation { renderStatus }
                 Spacer()
                 helpButton
             }
         }
+        // what lies below an opening font list slides on the window's curve (fit)
+        .animation(reduceMotion ? nil : Motion.unfold, value: openPicker)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .frame(width: 560, alignment: .leading)
@@ -146,7 +244,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var general: some View {
-        field("Startup") {
+        field("Startup", symbol: "arrow.up.forward.app") {
             Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
@@ -162,23 +260,24 @@ struct SettingsView: View {
                 Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
             }
         }
-        field("Shortcut") {
+        field("Shortcut", symbol: "command") {
             ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
         } status: {
             if model.hotKeyFailed && !model.recordingShortcut {
                 Text("\(model.shortcut.label) could not be registered; try another").font(Theme.note).foregroundStyle(Theme.error)
             }
         }
-        field("Updates") {
-            Button("Check Now") { Task { await About.checkForUpdates() } }
-                .buttonStyle(Chip(selected: true))
-        } status: {
-            Text("Version \(HbarCore.version)").font(Theme.note).foregroundStyle(Theme.textMuted)
-        }
+        field("Updates", symbol: "arrow.down.circle") {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Button("Check Now") { Task { await About.checkForUpdates() } }
+                    .buttonStyle(Chip(selected: true))
+                Text("(Version \(HbarCore.version))").font(Theme.note).foregroundStyle(Theme.textMuted)
+            }
+        } status: { EmptyView() }
     }
 
     @ViewBuilder private var compilation: some View {
-        field("Engine") {
+        field("Engine", symbol: "cpu") {
             HStack(spacing: 2) {
                 ForEach(Engine.allCases, id: \.self) { engine in
                     Button(engine.rawValue) { model.options.engine = engine }
@@ -188,16 +287,16 @@ struct SettingsView: View {
             .padding(2)
             .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
         } status: { EmptyView() }
-        field("TeX folder") {
+        field("TeX folder", symbol: "folder") {
             TextField("/Library/TeX/texbin", text: $model.options.texBin).modifier(Input())
         } status: { EmptyView() }
-        field("Arguments") {
+        field("Arguments", symbol: "terminal") {
             TextField("-file-line-error", text: $model.options.extraArguments).modifier(Input())
         } status: {
             if let refusal = argumentsRefusal { Text(refusal).font(Theme.note).foregroundStyle(Theme.error) }
         }
-        field("Timeout") {
-            Stepper("\(Int(model.options.timeout)) s", value: $model.options.timeout, in: 1...120)
+        field("Timeout", symbol: "timer") {
+            ValueStepper(label: "Timeout", value: $model.options.timeout, range: 1...120, unit: "s")
         } status: { EmptyView() }
     }
 
@@ -230,7 +329,7 @@ struct SettingsView: View {
     @ViewBuilder private var fontFields: some View {
         let options = model.options
         let usable = options.engine != .pdflatex
-        field("Text font") {
+        field("Text font", symbol: "character") {
             HStack {
                 FontPicker(title: options.textFont.isEmpty ? "From the preamble" : options.textFont,
                            choices: model.fonts?.text ?? [], allowTyped: true, open: $openPicker, id: "text") { model.chooseTextFont($0) }
@@ -246,7 +345,7 @@ struct SettingsView: View {
                 Text("pdflatex ignores these fonts.").font(Theme.note).foregroundStyle(Theme.textMuted)
             }
         }
-        field("Math font") {
+        field("Math font", symbol: "function") {
             VStack(alignment: .leading, spacing: 4) {
                 Button { model.setSeparateMathFont(!options.separateMathFont) } label: {
                     HStack(spacing: 6) {
@@ -315,16 +414,28 @@ struct SettingsView: View {
         }
     }
 
-    /// Label, control, and the status under it (warnings, refusals), which always shows.
-    private func field(_ label: String, @ViewBuilder control: () -> some View,
+    /// Symbol and label, control, and the status under it (warnings, refusals), which always
+    /// shows. Every row has a symbol (HIG Menus: icons for all items in a group, or none).
+    private func field(_ label: String, symbol: String, @ViewBuilder control: () -> some View,
                        @ViewBuilder status: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).foregroundStyle(Theme.text)
-                .frame(width: 110, alignment: .leading)
+            labelColumn(label, symbol: symbol)
             VStack(alignment: .leading, spacing: 3) {
                 control()
                 status().fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// The left column: the symbol in a slot of one width for all, so the labels line up
+    /// (widest, function: 21 pt at Body), then the label. The symbol is hidden from VoiceOver:
+    /// the label says the same.
+    private func labelColumn(_ label: String, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).frame(width: 22).accessibilityHidden(true)
+            Text(label)
+        }
+        .foregroundStyle(Theme.text)
+        .frame(width: 138, alignment: .leading)
     }
 }

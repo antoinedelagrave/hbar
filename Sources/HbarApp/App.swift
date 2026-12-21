@@ -37,9 +37,8 @@ enum HbarApp {
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Hbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        // HIG the-menu-bar.md:52, 115: Close lives in the File menu. Closes Settings; NSWindow
-        // disables it for the borderless panel, so ⌘W there does nothing, as before.
-        // not done: ⌘W could also close the panel (Panel overriding performClose: to hide)
+        // HIG the-menu-bar.md:52, 115: Close lives in the File menu. Closes Settings, and the
+        // panel through Panel.performClose (NSWindow would disable it for a borderless window)
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "Edit")
@@ -84,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
         panel.contentView = backdrop(around: host)
         panel.delegate = self
+        panel.onClose = { [weak self] in self?.close() }
         panel.level = .statusBar
         // takes keystrokes without activating the app (a status item click is not granted
         // activation), so it must not hide while the app is inactive either
@@ -135,12 +135,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if panel.isVisible {
-            panelBeforeSettings = false // closed on purpose: closing the settings must not bring it back
-            hide()
-            return
-        }
-        show()
+        if panel.isVisible { close() } else { show() }
+    }
+
+    /// Closed on purpose (icon, shortcut, ⌘W, Esc), pinned or not: closing the settings must
+    /// not bring it back.
+    private func close() {
+        panelBeforeSettings = false
+        hide()
     }
 
     private func show() {
@@ -301,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidResignKey(_: Notification) {
         // pinned: stays open over the other windows (its level is .statusBar) until unpinned
-        // or closed from the icon or the shortcut
+        // or closed from the icon, the shortcut, ⌘W or Esc
         if model.pinned { return }
         // like a popover: a click elsewhere closes it. The colour panel is not elsewhere;
         // the next key window is only known after this call
@@ -323,6 +325,40 @@ extension NSUserInterfaceItemIdentifier {
 /// Borderless windows refuse key status by default; the editors need it.
 final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    /// ⌘W (File > Close) and Esc close the panel (HIG Keyboards: Command-W, Esc).
+    var onClose: () -> Void = {}
+    override func performClose(_: Any?) { onClose() }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(performClose(_:)) || super.validateMenuItem(item)
+    }
+
+    /// Esc is taken here, before the editors: an NSTextView spends it on word completion
+    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it.
+    override func sendEvent(_ event: NSEvent) {
+        endEditingOnClickOutside(event)
+        if event.type == .keyDown, Int(event.keyCode) == kVK_Escape,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
+           !((firstResponder as? NSTextView)?.hasMarkedText() ?? false) {
+            onClose()
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+extension NSWindow {
+    /// A click outside the text field being edited ends the editing: the typed value applies
+    /// and the caret goes. AppKit leaves both in place when the click lands on something that
+    /// takes no focus (the background, a plain button). The editors are text views, not
+    /// fields, and keep their caret as before.
+    func endEditingOnClickOutside(_ event: NSEvent) {
+        guard event.type == .leftMouseDown, let editor = firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? NSView else { return }
+        // the frame view has no superview: it hit-tests in window coordinates
+        if let hit = contentView?.superview?.hitTest(event.locationInWindow), hit.isDescendant(of: field) { return }
+        makeFirstResponder(nil)
+    }
 }
 
 /// Reports SwiftUI ideal-size changes (preamble shown, error line) so the panel can re-fit.
@@ -692,8 +728,7 @@ struct EditorView: View {
                 .animation(toggle, value: model.mode)
                 .padding(2)
                 .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
-                Stepper("\(Int(model.fontSize)) pt", value: $model.fontSize, in: 6...144, step: 2)
-                    .foregroundStyle(Theme.textMuted)
+                ValueStepper(label: "Font size", value: $model.fontSize, range: 6...144, step: 2, unit: "pt")
                 Spacer()
                 // what lands on the slide: its background, and the copy itself
                 HStack(spacing: Self.iconSpacing) {
@@ -840,7 +875,7 @@ extension View {
 
 /// Shows its content from the top down without resizing it (a mask grows), so an NSTextView
 /// inside keeps its size: animating its height left stale lines.
-private struct Unroll: ViewModifier {
+struct Unroll: ViewModifier {
     let shown: Double
     func body(content: Content) -> some View {
         content.mask(alignment: .top) { Rectangle().scaleEffect(x: 1, y: shown, anchor: .top) }

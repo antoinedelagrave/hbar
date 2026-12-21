@@ -52,7 +52,8 @@ struct FontPicker: View {
     }
 
     var body: some View {
-        if open == id { search } else {
+        // unrolls from the top on the window's curve (SettingsView animates `open`)
+        if open == id { search.transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1))) } else {
             Button { query = ""; highlighted = 0; open = id } label: {
                 HStack(spacing: 6) {
                     Text(title)
