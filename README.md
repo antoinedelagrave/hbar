@@ -56,6 +56,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 - ~~"Open from clipboard" button must be at the top.~~
 - ~~Verify what is the purpose of the "36pt" wheel... Not so sure we need it.~~
 - ~~In settings, use icons for settings items, e.g. (diagonal arrow for launch at login, the cmd symbol for the shortcut, updates, ...)~~
+- Mouse hovering animations on all buttons and functionalities.
 
 ### Backend (functionality-based ideas)
 

@@ -188,8 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// change (grips, error line) is one step.
     private func place(unfoldFrom start: Double? = nil) {
         guard let button = item.button, let bar = button.window, let display = bar.screen ?? NSScreen.main else { return }
-        let preambleToggled = model.showPreamble != placedPreamble
+        let preambleToggled = model.showPreamble != placedPreamble || model.issueShown != placedIssue
         placedPreamble = model.showPreamble
+        placedIssue = model.issueShown
         if unfolding { return } // the animation's end places again
         let screen = display.visibleFrame
         // not fittingSize: it would read back hostHeight
@@ -225,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostHeight: NSLayoutConstraint!
     private var unfolding = false
     private var placedPreamble = false
+    private var placedIssue = false
     /// The glass's height when an opening starts: the top row and its padding.
     private static let foldedHeight = 48.0
 
@@ -377,7 +379,10 @@ final class Host<Content: View>: NSHostingView<Content> {
 
 @MainActor @Observable
 final class Model {
-    var source = ""
+    var source = "" {
+        // typing over a repair keeps it: only Revert brings the old source back
+        didSet { if let repair, source != repair.fixed { self.repair = nil } }
+    }
     var mode = Mode.display
     var fontSize = 36.0
     /// The preamble in the editor. Saved as the user's own unless it came from a reopened PDF.
@@ -398,6 +403,32 @@ final class Model {
     }
     var pdf: Data?
     var error: String?
+    /// What the Repair button would work on: the render that failed (when a rule or the model
+    /// can try), or references that printed ??; nil hides the button.
+    var repairable: (job: Job, problem: Problem)?
+    enum Problem { case error(TeXError), unresolved([String]) }
+    /// A repair is being asked for (`startRepair`); a new job cancels it.
+    var repairing = false
+    private var repairTask: (job: Job, task: Task<Void, Never>)?
+    /// A repaired source in the editor, waiting for Accept or Revert.
+    var repair: PendingRepair?
+    struct PendingRepair {
+        let original: String
+        /// One, or two when the source reads two ways; `shown` is in the editor.
+        let proposals: [String]
+        /// Written by Apple Intelligence, not by a rule (the row says so only then).
+        let byModel: Bool
+        var shown = 0
+        var fixed: String { proposals[shown] }
+    }
+    /// The last repair found nothing that compiles, or failed; cleared by the next render.
+    var repairNote: String?
+    /// The issue pane under the preview has something to say (the app delegate unfolds the
+    /// panel when this changes, as for the preamble).
+    var issueShown: Bool {
+        repair != nil || openError != nil || error != nil || hotKeyFailed
+            || { if case .unresolved? = repairable?.problem { true } else { false } }()
+    }
     /// A reopen that found no equation: shown over `error` until the next render or reopen, so a
     /// render error it covers comes back (HIG accessibility.md:92, no time-boxed messages).
     var openError: String?
@@ -529,17 +560,83 @@ final class Model {
     /// Called from .task(id: job): SwiftUI cancels it when the job changes, which is the debounce.
     func render(_ job: Job) async {
         openError = nil // the job changed: a new action
-        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; return }
+        repairNote = nil
+        if let running = repairTask, running.job != job { // edited: the repair is for an old source
+            running.task.cancel()
+            repairTask = nil
+            repairing = false
+        }
+        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; repairable = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
-        let result = await Task.detached { Result { try HbarCore.render(job.equation, options: job.options) } }.value
+        let result = await Task.detached { Result { try HbarCore.renderReporting(job.equation, options: job.options) } }.value
         guard !Task.isCancelled else { return }
         switch result {
-        case .success(let data):
+        case .success(let (data, unresolved)):
             pdf = data; error = nil
+            repairable = unresolved.isEmpty ? nil : (job, .unresolved(unresolved))
             lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
-        case .failure(let e): error = "\(e)"
+        case .failure(let e):
+            error = "\(e)"
+            // asked here, not per draw: the model's availability is a call into the system
+            if let tex = e as? TeXError, Repair.canTry(job.equation, error: tex) {
+                repairable = (job, .error(tex))
+            } else {
+                repairable = nil
+            }
         }
+    }
+
+    /// Asks the rules, then the on-device model, for a source that compiles and puts it in the
+    /// editor, where the preview renders it; the person accepts or reverts it (HIG
+    /// generative-ai.md:34). The next edit cancels it (render).
+    func startRepair() {
+        guard let (failed, problem) = repairable, failed == job, !repairing else { return }
+        repairing = true
+        repairTask = (failed, Task { await askRepair(failed, problem) })
+    }
+
+    private func askRepair(_ failed: Job, _ problem: Problem) async {
+        // cancelled: render already reset the state, which a newer repair may own
+        defer { if !Task.isCancelled { repairing = false; repairTask = nil } }
+        do {
+            let proposals: [Repair.Proposal]
+            switch problem {
+            case .error(let tex): proposals = try await Repair.propose(for: failed.equation, error: tex, options: failed.options)
+            case .unresolved(let keys): proposals = await Repair.withoutReferences(failed.equation, keys: keys, options: failed.options).map { [$0] } ?? []
+            }
+            guard !Task.isCancelled, job == failed else { return } // edited meanwhile: the answer is for an old source
+            guard !proposals.isEmpty else {
+                repairNote = "No repair found."
+                return
+            }
+            let pending = PendingRepair(original: source, proposals: proposals.map(\.equation.source),
+                                        byModel: proposals.contains(where: \.byModel))
+            repair = pending
+            source = pending.fixed
+            // the old error goes now: the fix compiled, and its own render waits for the debounce
+            error = nil
+            repairable = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            repairNote = "Repair failed: \(error.localizedDescription)"
+        }
+    }
+
+    func acceptRepair() { repair = nil }
+
+    /// The other reading, when there are two (HIG generative-ai.md:40, alternate results).
+    func showOtherRepair() {
+        guard var pending = repair, pending.proposals.count > 1 else { return }
+        pending.shown = (pending.shown + 1) % pending.proposals.count
+        repair = pending // before the source, so its didSet sees the shown proposal
+        source = pending.fixed
+    }
+
+    func revertRepair() {
+        guard let original = repair?.original else { return }
+        repair = nil
+        source = original
     }
 
     func copy() {
@@ -645,8 +742,10 @@ struct EditorView: View {
             code
             display
         }
-        // the preamble unrolls and the boxes below slide down, with the glass's edge (place)
+        // the preamble and the issue pane unroll, the boxes below slide, with the glass's edge
+        // (place)
         .animation(unfold, value: model.showPreamble)
+        .animation(unfold, value: model.issueShown)
     }
 
     private var code: some View {
@@ -749,13 +848,73 @@ struct EditorView: View {
                 }
             }
             preview
-            if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
-                Text(error)
-                    .font(Theme.note)
-                    .foregroundStyle(Theme.error)
-                    .textSelection(.enabled)
+            if model.issueShown {
+                issuePane
+                    .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
         }
+    }
+
+    /// Under the preview, unrolled like the preamble when there is something to say: a TeX
+    /// error, references that print ??, a repair waiting for Accept or Revert; the repair
+    /// button on the right while it can help.
+    private var issuePane: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let repair = model.repair {
+                    // the repair named where it lands, AI only when it is (HIG generative-ai.md:10),
+                    // with the way back next to it (:34); typing over it keeps it
+                    HStack(spacing: 6) {
+                        Text((repair.byModel ? "Repaired by Apple Intelligence" : "Repaired")
+                             + (repair.proposals.count > 1 ? " (\(repair.shown + 1) of \(repair.proposals.count))" : ""))
+                            .font(Theme.note)
+                            .foregroundStyle(Theme.textMuted)
+                        Spacer()
+                        if repair.proposals.count > 1 {
+                            Button("Other", action: model.showOtherRepair)
+                                .help("The source reads two ways: show the other repair")
+                        }
+                        Button("Revert", action: model.revertRepair)
+                            .help("Back to: " + repair.original.prefix(80) + (repair.original.count > 80 ? "…" : ""))
+                        // AI output can be wrong (generative-ai.md:30): said where it is accepted
+                        Button("Accept", action: model.acceptRepair)
+                            .help("Keep the repair. Check it first: a repair that compiles can still be wrong.")
+                    }
+                    .buttonStyle(Chip(selected: true))
+                }
+                if let message = issueMessage {
+                    Text(message.text)
+                        .font(Theme.note)
+                        .foregroundStyle(message.isError ? Theme.error : Theme.textMuted)
+                        .textSelection(.enabled)
+                }
+                if let note = model.repairNote, model.repair == nil {
+                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if model.repairable != nil, model.repair == nil, model.repairNote == nil, model.openError == nil {
+                RepairButton(working: model.repairing, action: model.startRepair)
+            }
+        }
+        .padding(10)
+        // a card like the others, its edge in the repair glyph's colours: the pane belongs to it
+        // not done: a plain separatorColor edge for messages without AI (hotkey failure, reopen
+        // error), which the gradient frames too
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(FMGlyph.gradient, lineWidth: 1).opacity(0.7))
+    }
+
+    /// The pane's line: a TeX or reopen error (red), or the references that print ?? (muted).
+    private var issueMessage: (text: String, isError: Bool)? {
+        if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
+            return (error, true)
+        }
+        if case .unresolved(let keys)? = model.repairable?.problem {
+            // compiles, but a single equation has nothing to refer to: TeX prints ??
+            return ("Unresolved: \(keys.joined(separator: ", "))", false)
+        }
+        return nil
     }
 
     /// Transparent, or a colour shown as a swatch; the colour chip opens the system colour panel.
