@@ -20,7 +20,7 @@ open .build/Hbar.app
 ## Usage
 
 ### Menu bar app
-- Open it with ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight, the cursor already in the editor.
+- Open it with ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight.
 - Type LaTeX and watch the preview follow, in display, inline, text or align mode, at the size you pick, on a transparent, white or coloured background.
 - Drag the equation into your slides, or copy it with ⇧⌘C.
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.

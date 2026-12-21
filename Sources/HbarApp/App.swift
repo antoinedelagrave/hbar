@@ -334,12 +334,15 @@ final class Panel: NSPanel {
     }
 
     /// Esc is taken here, before the editors: an NSTextView spends it on word completion
-    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it.
+    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it,
+    /// nor while a field is edited (the font size), whose Esc puts the old value back: a second
+    /// Esc closes.
     override func sendEvent(_ event: NSEvent) {
         endEditingOnClickOutside(event)
+        let editor = firstResponder as? NSTextView
         if event.type == .keyDown, Int(event.keyCode) == kVK_Escape,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
-           !((firstResponder as? NSTextView)?.hasMarkedText() ?? false) {
+           !(editor?.hasMarkedText() ?? false), !(editor?.isFieldEditor ?? false) {
             onClose()
             return
         }
@@ -351,12 +354,14 @@ extension NSWindow {
     /// A click outside the text field being edited ends the editing: the typed value applies
     /// and the caret goes. AppKit leaves both in place when the click lands on something that
     /// takes no focus (the background, a plain button). The editors are text views, not
-    /// fields, and keep their caret as before.
+    /// fields, and keep their caret as before. A click in a list (scroll view) leaves the field
+    /// alone: the font search's results scroll under it, and its ↑↓, Return and Esc need the keys.
     func endEditingOnClickOutside(_ event: NSEvent) {
         guard event.type == .leftMouseDown, let editor = firstResponder as? NSTextView, editor.isFieldEditor,
               let field = editor.delegate as? NSView else { return }
         // the frame view has no superview: it hit-tests in window coordinates
-        if let hit = contentView?.superview?.hitTest(event.locationInWindow), hit.isDescendant(of: field) { return }
+        if let hit = contentView?.superview?.hitTest(event.locationInWindow),
+           hit.isDescendant(of: field) || hit.enclosingScrollView != nil { return }
         makeFirstResponder(nil)
     }
 }
