@@ -12,13 +12,13 @@ public struct TeXError: Error, CustomStringConvertible {
 }
 
 /// Source to a cropped PDF, scaled to `fontSize`, carrying LaTeXiT-compatible metadata.
-public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) throws -> Data {
-    try renderReporting(eq, options: options).pdf
+public func render(_ eq: Equation, options: CompileOptions = CompileOptions(), stop: RenderStop? = nil) throws -> Data {
+    try renderReporting(eq, options: options, stop: stop).pdf
 }
 
 /// `render`, plus the \ref and \cite keys TeX could not resolve: a single equation has no
 /// document to resolve them in, so they compile and print ?? or [?].
-public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOptions()) throws -> (pdf: Data, unresolved: [String]) {
+public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOptions(), stop: RenderStop? = nil) throws -> (pdf: Data, unresolved: [String]) {
     // every front end and every reopened PDF passes here; inf or nan would reach the MediaBox
     guard Equation.sizes.contains(eq.fontSize) else {
         throw TeXError(summary: "font size \(eq.fontSize) pt is outside \(Int(Equation.sizes.lowerBound))-\(Int(Equation.sizes.upperBound)) pt", log: "")
@@ -26,7 +26,7 @@ public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOpt
     if let b = eq.background, ![b.red, b.green, b.blue].allSatisfy((0...1).contains) {
         throw TeXError(summary: "background colour \(b.components) is outside 0-1", log: "")
     }
-    let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options)
+    let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options, stop: stop)
     let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
     // the preamble can write this line itself (\typeout): 0pt gave a nan MediaBox
     guard Equation.sizes.contains(classSize) else {
@@ -50,7 +50,7 @@ func unresolvedReferences(inLog log: String) -> [String] {
     return keys
 }
 
-func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
+func compile(_ tex: String, options: CompileOptions, stop: RenderStop? = nil) throws -> (Data, String) {
     let arguments = try options.arguments()
     let engine = options.engine.rawValue
     let binary = URL(fileURLWithPath: options.texBin).appendingPathComponent(engine)
@@ -62,6 +62,7 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
         throw TeXError(summary: "\(sandboxExec) is missing: Hbar does not run TeX unsandboxed", log: "")
     }
     if options.engine == .lualatex { try indexFonts(texBin: options.texBin) }
+    if stop?.isStopped == true { throw CancellationError() }
 
     let fm = FileManager.default
     // real path: the sandbox matches /private/var/..., not the /var/... symlink
@@ -70,7 +71,7 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     defer { try? fm.removeItem(at: dir) }
     try tex.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
     let home = realPath(fm.homeDirectoryForCurrentUser.path)
-    let p = try runSandboxed(binary, arguments, in: dir, texBin: options.texBin, timeout: timeout)
+    let p = try runSandboxed(binary, arguments, in: dir, texBin: options.texBin, timeout: timeout, stop: stop)
 
     let log = (try? Data(contentsOf: dir.appendingPathComponent("eq.log"))).map { String(decoding: $0, as: UTF8.self) } ?? ""
     if p.terminationStatus == 0, let pdf = try? Data(contentsOf: dir.appendingPathComponent("eq.pdf")) {
@@ -85,13 +86,40 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     throw TeXError(summary: summary, log: log, fromLog: parsed != nil)
 }
 
-/// Runs a TeX program under the sandbox in `dir`, stopped (SIGTERM) after `timeout` seconds.
-private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double) throws -> Process {
+/// Runs a TeX program under the sandbox in `dir`, stopped (SIGTERM) after `timeout` seconds,
+/// or at once by `stop` (then throws CancellationError).
+private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double,
+                          stop: RenderStop? = nil) throws -> Process {
+    let p = sandboxedProcess(binary, arguments, in: dir, texBin: texBin, timeout: timeout)
+    try p.run()
+    let pid = p.processIdentifier
+    // Process starts the engine in its own process group: the group takes helpers (mktexpk, xdvipdfmx) with it
+    let target = getpgid(pid) == pid ? -pid : pid
+    let killer = DispatchWorkItem { kill(target, SIGTERM) }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+    if let stop, !stop.started(target) { kill(target, SIGTERM) } // stopped while it was starting
+    p.waitUntilExit()
+    killer.cancel()
+    if let stop {
+        stop.finished()
+        if stop.isStopped { throw CancellationError() }
+    }
+    return p
+}
+
+/// The TeX process, not started: sandboxed, and limited to `timeout` seconds of CPU by the
+/// kernel (SIGXCPU, inherited by helpers). That limit lives in TeX itself: the timeout in
+/// runSandboxed lives in this process, so a TeX left behind by a quit or a crash mid-render
+/// (a looping preamble) ran on at full CPU after Hbar was gone.
+func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double) -> Process {
     let home = realPath(FileManager.default.homeDirectoryForCurrentUser.path)
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: sandboxExec)
+    // sh sets the limit and execs sandbox-exec (same pid, so still the group leader); the
+    // command comes through "$0" "$@", never through the shell's parser
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
     // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
-    p.arguments = ["-p", sandboxProfile,
+    p.arguments = ["-c", "ulimit -t \(Int(timeout.rounded(.up))) && exec \"$0\" \"$@\"", sandboxExec,
+                   "-p", sandboxProfile,
                    "-D", "HOME=\(home)", "-D", "JOB=\(dir.path)",
                    "-D", "TEXROOT=\(texRoot(binDir: realPath(texBin), denied: [home] + privateRoots + [userTempRoot]))",
                    "-D", "TEXLIVE=\(home)/Library/texlive", "-D", "TEXMF=\(home)/Library/texmf",
@@ -106,15 +134,40 @@ private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, tex
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
-    try p.run()
-    let pid = p.processIdentifier
-    // Process starts the engine in its own process group: the group takes helpers (mktexpk, xdvipdfmx) with it
-    let group = getpgid(pid) == pid
-    let killer = DispatchWorkItem { kill(group ? -pid : pid, SIGTERM) }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-    p.waitUntilExit()
-    killer.cancel()
     return p
+}
+
+/// Stops a render from another thread, for a front end whose input changed meanwhile: `stop()`
+/// kills TeX's process group at once (helpers included), or keeps TeX from starting, and the
+/// render throws CancellationError. Without it a stale render ran to its end, TeX up to the
+/// timeout, one more per pause in typing.
+public final class RenderStop: @unchecked Sendable {
+    private let lock = NSLock()
+    /// kill(2)'s target while TeX runs: minus the group's id, or the pid.
+    private var target: pid_t?
+    private var stopped = false
+
+    public init() {}
+
+    public func stop() {
+        lock.withLock {
+            stopped = true
+            if let target { kill(target, SIGTERM) }
+        }
+    }
+
+    var isStopped: Bool { lock.withLock { stopped } }
+
+    /// TeX is running as `target`; false when stop() came first, so the caller kills it.
+    func started(_ target: pid_t) -> Bool {
+        lock.withLock {
+            self.target = target
+            return !stopped
+        }
+    }
+
+    /// TeX has exited: its id may be reused, never signal it again.
+    func finished() { lock.withLock { target = nil } }
 }
 
 /// lualatex's font index (luaotfload) is built on its first font lookup by name: 14 s with
@@ -235,9 +288,10 @@ func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) thro
             .flatMap { text.firstMatch(of: $0) }.flatMap { $0.output[1].substring.map(String.init) }
     }
 
-    // the page: the only dict with /Type /Page (not /Pages)
+    // the page: the only dict with /Type /Page (not /Pages). \b: from inside a run of digits
+    // (a preamble's \pdfobj), each start searched the rest of the run (64K digits: 35 s)
     guard let typeRange = text.firstRange(of: /\/Type\s*\/Page(?!s)/),
-          let header = text[..<typeRange.lowerBound].matches(of: /(\d+) 0 obj/).last,
+          let header = text[..<typeRange.lowerBound].matches(of: /\b(\d+) 0 obj/).last,
           let pageNum = Int(header.output.1), // a preamble's \pdfobj can fake a page with any number
           let pageEnd = text[typeRange.upperBound...].firstRange(of: "endobj")
     else { throw fail("no page") }
@@ -266,25 +320,27 @@ func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) thro
     } else { throw fail("odd /Resources") }
 
     // xdvipdfmx puts the MediaBox on the parent /Pages node (inherited); copy it onto the page,
-    // where a page's own box wins, so the scaling below has one box to rewrite
+    // where a page's own box wins, so the scaling below has one box to rewrite. The array
+    // classes exclude `[` too: the page dict is the preamble's to fill (\pdfpageattr), and each
+    // unclosed `[` scanned to the end (16K of them: 63 s)
     if page.firstMatch(of: /\/MediaBox/) == nil {
         guard let parent = page.firstMatch(of: /\/Parent\s+(\d+) 0 R/),
-              let box = object(String(parent.output.1))?.firstMatch(of: /\/MediaBox\s*\[[^\]]*\]/),
+              let box = object(String(parent.output.1))?.firstMatch(of: /\/MediaBox\s*\[[^\[\]]*\]/),
               let open = page.firstRange(of: "<<")
         else { throw fail("no /MediaBox") }
         page.insert(contentsOf: String(box.output) + " ", at: open.upperBound)
     }
     let numbers = { (s: Substring) in s.split(whereSeparator: \.isWhitespace).compactMap { Double($0) } }
-    guard let media = page.firstMatch(of: /\/MediaBox\s*\[([^\]]*)\]/).map({ numbers($0.output.1) }),
+    guard let media = page.firstMatch(of: /\/MediaBox\s*\[([^\[\]]*)\]/).map({ numbers($0.output.1) }),
           media.count == 4 else { throw fail("no /MediaBox") }
     let (x0, y0) = (media[0], media[1])
     let f6 = { (v: Double) in String(format: "%.6f", v) }
-    page.replace(/\/(MediaBox|CropBox|BleedBox|TrimBox|ArtBox)\s*\[([^\]]*)\]/) { m in
+    page.replace(/\/(MediaBox|CropBox|BleedBox|TrimBox|ArtBox)\s*\[([^\[\]]*)\]/) { m in
         let v = numbers(m.output.2)
         guard v.count == 4 else { return String(m.output.0) }
         return "/\(m.output.1) [\(f6((v[0] - x0) * scale)) \(f6((v[1] - y0) * scale)) \(f6((v[2] - x0) * scale)) \(f6((v[3] - y0) * scale))]"
     }
-    page.replace(/\/Contents\s*(\[([^\]]*)\]|\d+ 0 R)/) { m in
+    page.replace(/\/Contents\s*(\[([^\[\]]*)\]|\d+ 0 R)/) { m in
         "/Contents [\(pre) 0 R \(m.output.2.map(String.init) ?? String(m.output.1)) \(post) 0 R]"
     }
     page.replace(resRef.output.0, with: "/Resources \(resources) 0 R")

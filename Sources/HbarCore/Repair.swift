@@ -147,10 +147,14 @@ public enum Repair {
         return Proposal(equation: e, byModel: false)
     }
 
+    /// TeX's error for `eq`, nil when it compiles. A cancelled repair (an edit) kills the render.
     private static func failure(of eq: Equation, options: CompileOptions) async -> TeXError? {
-        await Task.detached {
-            do { _ = try render(eq, options: options); return nil } catch { return error as? TeXError ?? TeXError(summary: "\(error)", log: "") }
-        }.value
+        let stop = RenderStop()
+        return await withTaskCancellationHandler {
+            await Task.detached {
+                do { _ = try render(eq, options: options, stop: stop); return nil } catch { return error as? TeXError ?? TeXError(summary: "\(error)", log: "") }
+            }.value
+        } onCancel: { stop.stop() }
     }
 
     private static func askModel(_ eq: Equation, error: TeXError, options: CompileOptions) async throws -> [Proposal] {

@@ -13,13 +13,15 @@ public enum LaTeXSyntax {
         }
     }
 
-    // a % after an even run of backslashes starts a comment (\% is a percent sign, \\% a line break then a comment)
+    // a % after an even run of backslashes starts a comment (\% is a percent sign, \\% a line break then a comment).
+    // The environment name excludes `{` too: the editors restyle on every keystroke, on the main
+    // thread, and each unclosed \begin{ of a reopened source scanned to the end (56 KB: 2 s)
     private static let rules: [(regex: NSRegularExpression, group: Int, kind: Kind)] = ([
         (#"[{}\[\]]"#, 0, .bracket),
         (#"[$&^_]"#, 0, .math),
         (#"\d+(?:\.\d+)?"#, 0, .number),
         (#"\\(?:[A-Za-z@]+\*?|.)"#, 0, .command),
-        (#"\\(?:begin|end)\{([^}]*)\}"#, 1, .environment),
+        (#"\\(?:begin|end)\{([^{}]*)\}"#, 1, .environment),
         (#"(?:^|[^\\])(?:\\\\)*(%.*)"#, 1, .comment),
     ] as [(String, Int, Kind)]).map { (try! NSRegularExpression(pattern: $0.0, options: .anchorsMatchLines), $0.1, $0.2) }
 

@@ -127,8 +127,10 @@ struct EditorMark: Equatable {
 
 extension NSTextView {
     /// ⌘/ (Edit menu): comment or uncomment the selected lines. Through shouldChangeText and
-    /// didChangeText, so it is undoable and the binding hears about it.
+    /// didChangeText, so it is undoable and the binding hears about it. Not in a text field
+    /// (font size, TeX folder, arguments, font search), whose field editor is an NSTextView too.
     @objc func hbarToggleComment(_: Any?) {
+        guard !isFieldEditor else { return }
         let lines = (string as NSString).lineRange(for: selectedRange())
         var old = (string as NSString).substring(with: lines)
         let newline = old.hasSuffix("\n")

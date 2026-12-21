@@ -47,8 +47,9 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 
 ### Frontend (following Apple's HIG)
 
-- ~~Mouse hovering animations on all buttons and functionalities.~~
 - Redo the Dock icon with Icon Composer.
+- Proper settings icon panes hovering (liquid glass).
+- ~~Mouse hovering animations on all buttons and functionalities.~~
 - ~~Make sure the settings gear icon is the correct one.~~
 - ~~Change settings' section formatting (done button being with the reset one at the bottom, the question mark icons are incredibly repetitive which is a sign of bad design).~~
 - ~~Use SF Symbols (the app) for the symbols and icons in the menu bar app.~~
@@ -78,7 +79,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 - ~~Settings pane initialization triggers an unwanted animation. Just on the first
   toggle. It resizes with a clanky animation.~~
 - ~~After quitting the settings pane, the main window must not be animated again.~~
-- ~~Hide Dock icon by default. Add an option to the general settings pane.~~
+- ~~Dock icon: add an option to the general settings pane (kept on by default).~~
 - AI repair must be able to remove `begin{align}`/`end{align}` blocks.
 - ~~Warnings during installation (B.G.).~~
 - ~~The default background color must be set to white. And, the default for these options is the transparent one.~~

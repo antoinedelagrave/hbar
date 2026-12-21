@@ -603,7 +603,11 @@ final class Model {
         guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; repairable = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
-        let result = await Task.detached { Result { try HbarCore.renderReporting(job.equation, options: job.options) } }.value
+        // an edit cancels this task (.task(id:)): TeX is killed rather than left to finish
+        let stop = RenderStop()
+        let result = await withTaskCancellationHandler {
+            await Task.detached { Result { try HbarCore.renderReporting(job.equation, options: job.options, stop: stop) } }.value
+        } onCancel: { stop.stop() }
         guard !Task.isCancelled else { return }
         // asked per render, not per draw (a call into the system); Apple Intelligence can be
         // turned on or off while Hbar runs
@@ -866,6 +870,7 @@ struct EditorView: View {
                     ForEach(Mode.allCases, id: \.self) { mode in
                         Button(String(describing: mode)) { model.mode = mode }
                             .buttonStyle(Chip(selected: model.mode == mode, segmented: true))
+                            .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
                             .matchedGeometryEffect(id: mode, in: modeSelection)
                     }
                 }
@@ -982,6 +987,7 @@ struct EditorView: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(Chip(selected: !model.backgroundIsColour, segmented: true))
+            .accessibilityAddTraits(model.backgroundIsColour ? [] : .isSelected)
             .matchedGeometryEffect(id: false, in: backgroundSelection)
             .help("Transparent background")
             Button {
@@ -999,6 +1005,7 @@ struct EditorView: View {
                     .frame(width: 18, height: 14)
             }
             .buttonStyle(Chip(selected: model.backgroundIsColour, segmented: true))
+            .accessibilityAddTraits(model.backgroundIsColour ? .isSelected : [])
             .matchedGeometryEffect(id: true, in: backgroundSelection)
             .accessibilityLabel("Background colour")
             .help("Coloured background; click to choose the colour")

@@ -112,6 +112,18 @@ let fixture = URL(fileURLWithPath: #filePath)
     #expect(comments("% whole line\nx") == ["% whole line"])
 }
 
+/// The editors restyle the whole text on every keystroke, on the main thread, and a reopened
+/// source is untrusted: 112 KB of unclosed \begin{ took ~8 s per keystroke (each searched to
+/// the end for its closing brace). Environment names are still found.
+@Test func highlightingIsLinear() {
+    let start = ContinuousClock.now
+    _ = LaTeXSyntax.tokens(in: String(repeating: "\\begin{", count: 16000))
+    #expect(ContinuousClock.now - start < .seconds(2))
+    let s = "\\begin{aligned} x \\end{aligned}"
+    let names = LaTeXSyntax.tokens(in: s).filter { $0.kind == .environment }.map { (s as NSString).substring(with: $0.range) }
+    #expect(names == ["aligned", "aligned"])
+}
+
 /// A reopened equation compiles someone else's preamble: TeX must not read the user's files,
 /// through TeX (\openin) or Lua (io.open), while files outside /Users stay readable (the
 /// control: the same preamble on /etc/hosts renders). Needs pdflatex and lualatex.
@@ -216,6 +228,42 @@ let fixture = URL(fileURLWithPath: #filePath)
     #expect(error?.summary.contains("timed out") == true)
 }
 
+/// An edit makes the running render pointless: stop() kills TeX at once (here a loop that only
+/// the 30 s timeout would end), and a render stopped before it starts never runs TeX.
+@Test func stoppedRenderEndsAtOnce() async throws {
+    let options = { var o = CompileOptions(); o.timeout = 30; return o }()
+    let stop = RenderStop()
+    let start = ContinuousClock.now
+    let running = Task.detached { try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options, stop: stop) }
+    try await Task.sleep(for: .seconds(1))
+    stop.stop()
+    await #expect(throws: CancellationError.self) { try await running.value }
+    #expect(ContinuousClock.now - start < .seconds(5))
+    #expect(throws: CancellationError.self) { try render(Equation(source: "x"), stop: stop) }
+}
+
+/// TeX carries its own CPU limit: a looping render whose parent quit or crashed (so no timeout
+/// fires) stops by itself. Before, three such pdflatex were still at full CPU minutes after
+/// their parent had exited. Started here exactly as a render starts it, with nobody watching.
+@Test func texLimitsItself() throws {
+    let tmp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+    defer { free(tmp) }
+    let dir = URL(fileURLWithPath: String(cString: tmp)).appendingPathComponent("hbar-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Equation(source: "\\loop\\iftrue\\repeat").document.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
+    let options = CompileOptions()
+    let p = sandboxedProcess(URL(fileURLWithPath: options.texBin).appendingPathComponent("pdflatex"), try options.arguments(),
+                             in: dir, texBin: options.texBin, timeout: 1)
+    try p.run()
+    let pid = p.processIdentifier
+    defer { kill(-pid, SIGKILL) } // the test failing must not leave a loop behind
+    let start = ContinuousClock.now
+    while p.isRunning, ContinuousClock.now - start < .seconds(10) { Thread.sleep(forTimeInterval: 0.05) }
+    try #require(!p.isRunning) // terminationReason on a running process raises
+    #expect(p.terminationReason == .uncaughtSignal && p.terminationStatus == SIGXCPU)
+}
+
 /// The reader's scans stay linear: a file of tag openers, or of streams without an endstream,
 /// took minutes (each opener or stream searched to the end of the file).
 @Test func readerScansAreLinear() {
@@ -269,6 +317,21 @@ let fixture = URL(fileURLWithPath: #filePath)
     let (tex, _) = try compile(Equation(source: "x", preamble: trailer).document, options: CompileOptions())
     let update = String(decoding: try stamp(tex, scale: 1, tag: "t").dropFirst(tex.count), as: UTF8.self)
     #expect(update.ranges(of: "trailer").count == 1)
+}
+
+/// stamp's scans stay linear on what a preamble writes into the PDF: a run of digits before
+/// the page (\pdfobj) took 35 s per render at 64K digits, unclosed `[` in the page dict
+/// (\pdfpageattr) 63 s at 16K, untouched by TeX's timeout. 2^k copies from a \loop. Needs pdflatex.
+@Test func stampScansAreLinear() throws {
+    let doubled = { (piece: String, k: Int, use: String) in
+        "\\documentclass[10pt]{article}\n\\newcount\\hbarn \\def\\hbard{\(piece)}\\hbarn=0\n"
+            + "\\loop\\edef\\hbard{\\hbard\\hbard}\\advance\\hbarn1 \\ifnum\\hbarn<\(k) \\repeat\n\(use)\n"
+    }
+    for pre in [doubled("1", 15, "\\immediate\\pdfobj{\\hbard}"), doubled("/ArtBox[", 13, "\\pdfpageattr\\expandafter{\\hbard}")] {
+        let start = ContinuousClock.now
+        _ = try render(Equation(source: "x", preamble: pre))
+        #expect(ContinuousClock.now - start < .seconds(3))
+    }
 }
 
 /// The update check compares a tag from the network with this build: by numbers, not as text

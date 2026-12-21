@@ -26,6 +26,7 @@ enum About {
     }
 
     private struct Release: Decodable { let tagName: String; let htmlUrl: String }
+    private static var checking = false
 
     /// What went wrong, and what to do about it (HIG Writing: error messages say what to do).
     private struct CheckFailed: LocalizedError {
@@ -40,6 +41,10 @@ enum About {
     /// untrusted: the download stops past 1 MB (the real one is ~2 KB), the tag must read as a
     /// version, and only a release page of this repository is opened.
     static func checkForUpdates() async {
+        // one check at a time: a second click while the first waits would stack a second alert
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
         let alert = NSAlert()
         do {
             var request = URLRequest(url: URL(string: "https://api.github.com/repos/antoinedelagrave/hbar/releases/latest")!, timeoutInterval: 15)
