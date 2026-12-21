@@ -161,8 +161,11 @@ public enum Repair {
         let loaded = packages(in: eq.preamble + "\n" + ((try? options.fontPreamble()) ?? ""))
         let reply = try await session.respond(to: prompt(source: framed(eq.source, mode: eq.mode), error: error.summary, packages: loaded), options: greedy)
         var proposals: [Proposal] = []
-        // one answer: two readings come from rules only, the model is not asked for them
-        if let answer = answers(from: reply.content).first, case let source = unframed(answer, mode: eq.mode), source != eq.source {
+        // one answer: two readings come from rules only, the model is not asked for them. At least
+        // half the source's length: rule 1 keeps every term, and given a 150-row align the model
+        // once answered with a worked example instead (since removed), which compiled
+        if let answer = answers(from: reply.content).first, case let source = unframed(answer, mode: eq.mode), source != eq.source,
+           source.count * 2 >= eq.source.count {
             try Task.checkCancellation()
             var fixed = eq
             fixed.source = source
@@ -183,8 +186,10 @@ public enum Repair {
     static var numbering: Regex<Substring> { /[ \t]*(?:\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z]))/ }
     /// Reference and citation commands (\href, a link, is neither).
     static let referenceNames = "(?:eq|page|auto|name|c|C|v|V|cpage|Cpage)?ref|[A-Za-z]*cite[A-Za-z]*"
+    // every bracket class excludes its opener too, here and in `packages`: an unclosed `[` or `{`
+    // then stops at the next one instead of scanning to the end for each (quadratic)
     static var reference: Regex<(Substring, Substring, Substring)> {
-        try! Regex(#"[ \t]*~?\\("# + referenceNames + #")\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)\}"#, as: (Substring, Substring, Substring).self)
+        try! Regex(#"[ \t]*~?\\("# + referenceNames + #")\*?(?:\[[^\[\]]*\]){0,2}\{([^{}]*)\}"#, as: (Substring, Substring, Substring).self)
     }
 
     /// One mechanical fix for the error, or nil when no rule applies.
@@ -287,15 +292,17 @@ public enum Repair {
     }
 
     #if canImport(FoundationModels)
-    // the same answer every time, so there is nothing to retry
+    // the same answer every time, so there is nothing to retry. No maximumResponseTokens: a cap
+    // cut long answers short and the cut still compiled (a 90-row align came back with 56 rows);
+    // without one, an answer too long for the context fails with the context error
     @available(macOS 26, *)
     private static var greedy: GenerationOptions {
         // samplingMode arrived with the macOS 27 SDK (back-deployed to 26) and deprecates
         // sampling; Swift 6.4 ships with that SDK. Keep sampling while 26 SDKs build Hbar.
         #if compiler(>=6.4)
-        GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 1024)
+        GenerationOptions(samplingMode: .greedy)
         #else
-        GenerationOptions(sampling: .greedy, maximumResponseTokens: 1024)
+        GenerationOptions(sampling: .greedy)
         #endif
     }
     #endif
@@ -311,7 +318,7 @@ public enum Repair {
             text = text.replacingCharacters(in: range, with: "") as NSString
         }
         var names: [String] = []
-        for m in (text as String).matches(of: /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/) {
+        for m in (text as String).matches(of: /\\(?:usepackage|RequirePackage)\s*(?:\[[^\[\]]*\])?\s*\{([^{}]*)\}/) {
             for name in m.1.split(separator: ",") {
                 let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !n.isEmpty, !names.contains(n) { names.append(n) }
@@ -371,9 +378,11 @@ public enum Repair {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Scored on cases outside these examples (experiments/repair, local): 37 of 45 right, 2 of
-    /// them compile but wrong; one paragraph without rules, examples or packages: 23 of 37
-    /// right, 5 compile but wrong. About 970 tokens of 8192.
+    /// Scored through `hbar repair` (experiments/repair, local): 57 of 63 right, 2 of them compile
+    /// but wrong, 4 with no repair. One paragraph without rules or examples: 48 of 61, 5 wrong;
+    /// rules without examples: 49 of 61, 4 wrong. A worked example's content leaks into long
+    /// sources (a \sigam example turned `\alpah` into `\sigma` from 10 rows on): keep examples
+    /// free of anything a long source could borrow. About 850 tokens of 8192.
     static let instructions = #"""
         You repair LaTeX math that fails to compile. You receive the body of a display formula (it is already inside math mode), the packages loaded, and the compiler's error. Reply with the repaired body only: no explanation, no code fence, no surrounding $, $$, \[ or \(.
 
@@ -412,15 +421,6 @@ public enum Repair {
         ! Extra \right.
         Answer:
         \left| \frac{x}{y} \right|
-
-        Formula:
-        \sigam^2 = \langle x^2 \rangle - \langle x \rangle^2
-        Packages: amsmath, amssymb
-        Error:
-        ! Undefined control sequence.
-        near: \sigam
-        Answer:
-        \sigma^2 = \langle x^2 \rangle - \langle x \rangle^2
 
         Formula:
         λ_max ≥ 0 pour tout état

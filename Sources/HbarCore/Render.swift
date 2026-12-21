@@ -38,10 +38,12 @@ public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOpt
 
 /// Keys in "LaTeX Warning: Reference `key' on page 1 undefined" (and Citation), in order.
 /// TeX wraps log lines at 79 characters, anywhere (inside a key, inside "on page"): the
-/// newlines are dropped before matching.
+/// newlines are dropped before matching. The key stops at the next opening quote too: the log
+/// is the preamble's to write (\typeout), and an unclosed key scanned to the end of the log
+/// for every warning (4000 lines: 40 s per render).
 func unresolvedReferences(inLog log: String) -> [String] {
     var keys: [String] = []
-    for m in log.replacing("\n", with: "").matches(of: /LaTeX Warning: (?:Reference|Citation) [`'‘]([^'’]*)['’]\s+on page/) {
+    for m in log.replacing("\n", with: "").matches(of: /LaTeX Warning: (?:Reference|Citation) [`'‘]([^`'‘’]*)['’]\s+on page/) {
         let key = String(m.1)
         if !key.isEmpty, !keys.contains(key) { keys.append(key) }
     }

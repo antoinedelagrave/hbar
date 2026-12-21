@@ -607,6 +607,9 @@ final class Model {
     /// editor, where the preview renders it; the person accepts or reverts it (HIG
     /// generative-ai.md:34). The next edit cancels it (render).
     func startRepair() {
+        // not done: after an edit the button stays through the debounce, where a click does
+        // nothing (the job changed); hiding it would flicker at every keystroke, dimming it is
+        // the other option
         guard let (failed, problem) = repairable, failed == job, !repairing else { return }
         repairing = true
         repairTask = (failed, Task { await askRepair(failed, problem) })

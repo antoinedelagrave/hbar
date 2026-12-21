@@ -26,6 +26,7 @@ open .build/Hbar.app
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
 - Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
 - Select fonts by name in the settings (⌘,), for both text and math.
+- Repair a source TeX rejects, with Apple Intelligence on this Mac (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
 
@@ -56,7 +57,6 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 - ~~"Open from clipboard" button must be at the top.~~
 - ~~Verify what is the purpose of the "36pt" wheel... Not so sure we need it.~~
 - ~~In settings, use icons for settings items, e.g. (diagonal arrow for launch at login, the cmd symbol for the shortcut, updates, ...)~~
-- Mouse hovering animations on all buttons and functionalities.
 
 ### Backend (functionality-based ideas)
 

@@ -99,13 +99,34 @@ import Testing
     #expect(Repair.canTry(pasted, error: error) == (Repair.unavailableReason == nil))
 }
 
-/// canTry runs on every failed render, on the app's main thread, over sources from reopened
-/// PDFs: the environment rule must stay linear (it took 30 s at 76 KB, quadratic).
+/// The rules run on a Repair press, over sources from reopened PDFs: the environment rule must
+/// stay linear (it took 30 s at 76 KB, quadratic).
 @Test func environmentRuleIsLinear() {
     let source = String(repeating: #"\begin{equation} x "#, count: 4000)
     let start = ContinuousClock.now
     #expect(Repair.ruleFix(source, mode: .display, error: "! LaTeX Error: Bad math environment delimiter.") == nil)
     #expect(ContinuousClock.now - start < .seconds(2))
+}
+
+/// The log is read after every render that compiles, and a reopened preamble writes what it
+/// likes into it: 4000 warning lines with an unclosed key took 40 s per render. The preamble's
+/// packages and the references are read on a Repair press. Each took 6-40 s here, quadratic.
+@Test func logAndPreambleScansAreLinear() {
+    func timed<T>(_ work: () -> T) -> (result: T, time: Duration) {
+        let start = ContinuousClock.now
+        let result = work()
+        return (result, ContinuousClock.now - start)
+    }
+    let keys = timed { unresolvedReferences(inLog: String(repeating: "LaTeX Warning: Reference `x\n", count: 4000)) }
+    #expect(keys.result.isEmpty && keys.time < .seconds(2))
+    let braces = timed { Repair.packages(in: String(repeating: "\\usepackage{x\n", count: 4000)) }
+    #expect(braces.result.isEmpty && braces.time < .seconds(2))
+    let brackets = timed { Repair.packages(in: String(repeating: "\\usepackage[x\n", count: 8000)) }
+    #expect(brackets.result.isEmpty && brackets.time < .seconds(2))
+    #expect(timed { Repair.removingReferences(String(repeating: "\\cite[x ", count: 4000), keys: ["x"]) }.time < .seconds(2))
+    // options and keys still read as before
+    #expect(Repair.packages(in: #"\usepackage[opt={a,b}]{amsmath, physics}"#) == ["amsmath", "physics"])
+    #expect(Repair.removingReferences(#"By \cite[see][p.~2]{b}."#, keys: ["b"]) == "By.")
 }
 
 /// \ref and \cite compile and print ??: the log names them, the rule removes them.
