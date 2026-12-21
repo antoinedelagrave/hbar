@@ -60,7 +60,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 
 ### Backend (functionality-based ideas)
 
-- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.
+- ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
 - Clear button + history.
 - Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more

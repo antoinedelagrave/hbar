@@ -7,8 +7,8 @@ let usage = """
            hbar repair [--mode MODE] [--preamble FILE] [--engine ENGINE] SOURCE
            hbar source FILE.pdf
            hbar --version
-    SOURCE '-' reads stdin. OUT defaults to equation.pdf. repair prints a source that
-    compiles, from rules or from Apple Intelligence (macOS 26+), or two
+    SOURCE '-' reads stdin. OUT defaults to equation.pdf. repair needs Apple Intelligence
+    (macOS 26+) and prints a source that compiles, from rules or from the model, or two
     separated by a line OR when the source reads two ways; check it before using it.
     """
 
@@ -71,6 +71,8 @@ case "repair":
     let (blank, options) = equationAndOptions()
     var eq = blank
     eq.source = readSource()
+    // as in the app: no Apple Intelligence, no repair, rules included
+    if let reason = Repair.unavailableReason { fail(reason) }
     let error: TeXError
     do {
         let unresolved = try renderReporting(eq, options: options).unresolved
@@ -86,9 +88,7 @@ case "repair":
     } catch {
         fail("\(error)")
     }
-    guard Repair.canTry(eq, error: error) else {
-        fail("no rule applies, and \(Repair.unavailableReason ?? "the model cannot run")")
-    }
+    guard Repair.canTry(eq, error: error) else { fail("not an error in the source:\n\(error.summary)") }
     do {
         let proposals = try await Repair.propose(for: eq, error: error, options: options)
         guard !proposals.isEmpty else { fail("no repair that compiles; TeX said:\n\(error.summary)") }

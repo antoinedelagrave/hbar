@@ -52,8 +52,23 @@ import Testing
     #expect(fixed(try await proposals(#"\sum_{i=1}^{n} x_i^2^3"#)) == [#"\sum_{i=1}^{n} {x_i^2}^3"#])
     // two readings, both kept, by rule
     #expect(fixed(try await proposals("a_i_j")) == ["a_{i_j}", "a_{ij}"])
-    #expect(fixed(try await proposals(#"\alpha + \betaa"#)) == [#"\alpha + \beta a"#, #"\alpha + \beta"#])
     #expect(try await proposals("a_i_j").allSatisfy { !$0.byModel })
+}
+
+/// An undefined command goes to the model first: \inft is a misspelt \infty, which splitting
+/// (\in ft | \in) got wrong. The rule only adds the other reading of a glued command when the
+/// model chose the first one (\beta a, then \beta). Needs Apple Intelligence; pins the
+/// on-device model's greedy answers, so a new system model may change them.
+@Test(.enabled(if: Repair.unavailableReason == nil)) func undefinedCommandsAskTheModelFirst() async throws {
+    func proposals(_ source: String) async throws -> [Repair.Proposal] {
+        let eq = Equation(source: source)
+        return try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
+    }
+    let infinity = try await proposals(#"\int_0^\inft f(x)\,dx"#)
+    #expect(infinity.map(\.equation.source) == [#"\int_0^\infty f(x)\,dx"#] && infinity.allSatisfy(\.byModel))
+    let glued = try await proposals(#"\alpha + \betaa"#)
+    #expect(glued.map(\.equation.source) == [#"\alpha + \beta a"#, #"\alpha + \beta"#])
+    #expect(glued.map(\.byModel) == [true, false])
 }
 
 /// A rule changes what the error names and nothing else: a body starting with a brace group, a
@@ -73,13 +88,15 @@ import Testing
     #expect(Repair.ruleFix("$a$ + $b$", mode: .display, error: try error("$a$ + $b$", .display).summary) == nil)
 }
 
-/// Repair is offered for what TeX said about the source, not for a missing engine or a timeout.
+/// Repair is offered for what TeX said about the source, not for a missing engine or a timeout,
+/// and only with Apple Intelligence: without it, nothing is offered, rules included.
 @Test func repairIsOfferedForTeXErrorsOnly() throws {
     let eq = Equation(source: "$x$") // the delimiter rule would apply to any error
     #expect(!Repair.canTry(eq, error: TeXError(summary: "TeX timed out after 10 s", log: "")))
     #expect(!Repair.canTry(eq, error: TeXError(summary: "pdflatex not found in /nowhere", log: "")))
-    let typo = Equation(source: #"\alpha + \betaa"#)
-    #expect(Repair.canTry(typo, error: try #require(#expect(throws: TeXError.self) { try render(typo) })))
+    let pasted = Equation(source: #"\[ E = mc^2 \]"#) // a rule fixes it
+    let error = try #require(#expect(throws: TeXError.self) { try render(pasted) })
+    #expect(Repair.canTry(pasted, error: error) == (Repair.unavailableReason == nil))
 }
 
 /// canTry runs on every failed render, on the app's main thread, over sources from reopened
@@ -105,4 +122,17 @@ import Testing
     #expect(try renderReporting(Equation(source: #"See \ref{"# + long + "}.", mode: .text)).unresolved == [long])
     // a key that resolves stays
     #expect(Repair.removingReferences(#"\eqref{a} \cite{b,c}"#, keys: ["a", "b"]) == #" \cite{b,c}"#)
+}
+
+/// What the editor highlights after a repair: the characters the repair wrote, in the fixed
+/// source's UTF-16 offsets (NSTextView ranges); empty when it only deleted.
+@Test func repairMarksOnlyWhatItWrote() {
+    #expect(Repair.changedRange(from: #"\alpah + 1"#, to: #"\alpha + 1"#) == NSRange(location: 4, length: 2))
+    #expect(Repair.changedRange(from: #"\frac{a}{b"#, to: #"\frac{a}{b}"#) == NSRange(location: 10, length: 1))
+    // a repeated letter: prefix and suffix must not overlap (aa -> aaa wrote one a)
+    #expect(Repair.changedRange(from: "aa", to: "aaa") == NSRange(location: 2, length: 1))
+    #expect(Repair.changedRange(from: #"x \ref{a} y"#, to: "x  y").length == 0)
+    // offsets in UTF-16, as NSTextView counts: the emoji is two units
+    #expect(Repair.changedRange(from: "😀 \\alpah", to: "😀 \\alpha") == NSRange(location: 7, length: 2))
+    #expect(Repair.changedRange(from: "same", to: "same").length == 0)
 }

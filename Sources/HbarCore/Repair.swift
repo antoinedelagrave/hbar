@@ -3,11 +3,13 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Repair of a source TeX rejects. Rules first: what has one right answer (a pasted environment,
-/// numbering, references, pasted delimiters) or exactly two (`a_i_j`, `\betaa`) is fixed
-/// without the model, so nothing is invented. Then the on-device Apple Foundation Model
-/// (macOS 26+, every mode). Every proposal is rendered and offered only if it
-/// compiles; compiling is not being right, so front ends show it for the person to accept.
+/// Repair of a source TeX rejects, offered only where Apple Intelligence runs. Rules first: what
+/// has one right answer (a pasted environment, numbering, references, pasted delimiters) or
+/// exactly two (`a_i_j`) is fixed without the model, so nothing is invented. Then the on-device
+/// Apple Foundation Model (macOS 26+, every mode), from the person's source, with a glued
+/// command's other reading (`\betaa`) behind its answer. Every proposal is rendered and offered
+/// only if it compiles; compiling is not being right, so front ends show it for the person to
+/// accept.
 public enum Repair {
     public struct Proposal: Equatable, Sendable {
         public let equation: Equation
@@ -40,38 +42,57 @@ public enum Repair {
         }
     }
 
-    /// Why the model cannot run here, in words for the person; nil when it is ready.
-    public static var unavailableReason: String? {
+    /// Whether the on-device model can run, and if not why (the AI settings pane says so).
+    public enum Availability: Sendable {
+        case ready, needsNewerMacOS, notEligible, turnedOff, notReady, unavailable
+    }
+
+    public static var availability: Availability {
         #if canImport(FoundationModels)
-        guard #available(macOS 26, *) else { return "AI repair needs macOS 26 or later." }
+        guard #available(macOS 26, *) else { return .needsNewerMacOS }
         switch SystemLanguageModel.default.availability {
-        case .available: return nil
-        case .unavailable(.deviceNotEligible): return "This Mac does not support Apple Intelligence."
-        case .unavailable(.appleIntelligenceNotEnabled): return "Apple Intelligence is turned off."
-        case .unavailable(.modelNotReady): return "The Apple Intelligence model is not ready yet."
-        case .unavailable: return "Apple Intelligence is unavailable."
+        case .available: return .ready
+        case .unavailable(.deviceNotEligible): return .notEligible
+        case .unavailable(.appleIntelligenceNotEnabled): return .turnedOff
+        case .unavailable(.modelNotReady): return .notReady
+        case .unavailable: return .unavailable
         }
         #else
-        return "AI repair needs macOS 26 or later."
+        return .needsNewerMacOS
         #endif
     }
 
-    /// Something can be tried: the error is TeX's, about the source, and a rule applies or the
-    /// model can run.
+    /// The on-device model's name as the system gives it ("AFM 3 Core Advanced" on this Mac,
+    /// macOS 27); nil when the model cannot run, or before macOS 27, which has no name for it.
+    public static var modelName: String? {
+        // `variant` is in the macOS 27 SDK, which Swift 6.4 ships with (as for samplingMode)
+        #if canImport(FoundationModels) && compiler(>=6.4)
+        if #available(macOS 27, *), availability == .ready { return SystemLanguageModel.default.variant.displayName }
+        #endif
+        return nil
+    }
+
+    /// Why the model cannot run here, in words for the person; nil when it is ready.
+    public static var unavailableReason: String? {
+        switch availability {
+        case .ready: nil
+        case .needsNewerMacOS: "AI repair needs macOS 26 or later."
+        case .notEligible: "This Mac does not support Apple Intelligence."
+        case .turnedOff: "Apple Intelligence is turned off."
+        case .notReady: "The Apple Intelligence model is not ready yet."
+        case .unavailable: "Apple Intelligence is unavailable."
+        }
+    }
+
+    /// Something can be tried: the error is TeX's, about the source, and Apple Intelligence can
+    /// run. Without it nothing is offered, rules included: the feature is the AI's.
     public static func canTry(_ eq: Equation, error: TeXError) -> Bool {
-        // not done: without the model, the readings rule alone still offers the button for any
-        // undefined command of 3+ letters (it splits all of them), mostly ending in no repair
-        guard error.fromLog else { return false }
-        return ruleFix(eq.source, mode: eq.mode, error: error.summary) != nil || readingCandidates(eq.source, error: error.summary) != nil
-            || unavailableReason == nil
+        error.fromLog && unavailableReason == nil
     }
 
     /// Repairs that compile, likelier first: one, two when the source reads two ways, or none.
     public static func propose(for eq: Equation, error: TeXError, options: CompileOptions = CompileOptions()) async throws -> [Proposal] {
         // rules, a few rounds: unwrapping an environment can uncover a \tag error
-        // not done: giving readings and the model the person's source when the rules end in a
-        // failure (they get the rules' output: it helps after an unwrapped environment, misleads
-        // after a rule that made things worse)
         var current = eq, failure = error
         for _ in 0..<3 {
             guard let fixed = ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
@@ -80,21 +101,42 @@ public enum Repair {
             failure = next
             try Task.checkCancellation()
         }
-        guard failure.fromLog else { return [] } // a fix that timed out: nothing to tell the model
-        if let pairs = readingCandidates(current.source, error: failure.summary) {
-            for pair in pairs {
-                var readings: [Proposal] = []
-                for source in pair {
-                    var e = current
-                    e.source = source
-                    if await self.failure(of: e, options: options) == nil { readings.append(Proposal(equation: e, byModel: false)) }
-                }
-                // the first of a pair is the reading that keeps every letter; without it the pair is wrong
-                if readings.first?.equation.source == pair.first { return readings }
-                try Task.checkCancellation()
+        // the rules did not get there: what follows starts again from the person's source and
+        // TeX's first error, never from a rule's half-repair
+        let pairs = readingCandidates(eq.source, error: error.summary)
+        // a double subscript reads exactly two ways: by rule, both kept
+        if error.summary.contains("Double subscript"), let pair = pairs?.first {
+            var readings: [Proposal] = []
+            for source in pair {
+                var e = eq
+                e.source = source
+                if await self.failure(of: e, options: options) == nil { readings.append(Proposal(equation: e, byModel: false)) }
             }
+            // the first reading keeps every letter; without it the pair is wrong
+            if readings.first?.equation.source == pair.first { return readings }
+            try Task.checkCancellation()
         }
-        return try await askModel(current, error: failure, options: options)
+        // the model, then the other reading of a glued command (\betaa: \beta a, then \beta) when
+        // its answer is the first one; a misspelling (\inft) gets the model's answer alone
+        let answer = try await askModel(eq, error: error, options: options)
+        if let first = answer.first, let pair = pairs?.first(where: { $0.first == first.equation.source }), pair.count > 1 {
+            var other = eq
+            other.source = pair[1]
+            if await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
+        }
+        return answer
+    }
+
+    /// The span a repair wrote, in `new`'s UTF-16 offsets (NSTextView's ranges): `new` minus the
+    /// longest common prefix and suffix, which do not overlap (aa -> aaa wrote one a, at 2).
+    /// Empty when the repair only deleted.
+    public static func changedRange(from old: String, to new: String) -> NSRange {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        var prefix = 0
+        while prefix < min(a.count, b.count), a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < min(a.count, b.count) - prefix, a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        return NSRange(location: prefix, length: b.count - prefix - suffix)
     }
 
     /// The source without the references TeX could not resolve, if that compiles.
@@ -222,9 +264,9 @@ public enum Repair {
 
     /// Pairs of readings, each pair likelier first, for errors that read exactly two ways:
     /// a double subscript (a_i_j: a_{i_j} or a_{ij}) and a command glued to letters (\betaa:
-    /// \beta a or \beta, tried for one or two trailing letters). Nil when neither applies.
-    // not done: a misspelling whose prefix is a command also splits (\inft: \in ft | \in), and
-    // the model is then never asked; narrowing the heads (Greek letters, say) would stop it
+    /// \beta a or \beta, tried for one or two trailing letters). Nil when neither applies. A
+    /// misspelling whose prefix is a command splits too (\inft: \in ft), so `propose` uses a
+    /// glued command's pair only behind the model's answer.
     static func readingCandidates(_ source: String, error: String) -> [[String]]? {
         if error.contains("Double subscript"), let m = source.firstMatch(of: /_([A-Za-z0-9])_([A-Za-z0-9])/) {
             let (a, b) = (m.output.1, m.output.2)

@@ -9,19 +9,25 @@ struct FMGlyph: Shape {
         colors: [Color(.sRGB, red: 0x9B / 255.0, green: 0xEB / 255.0, blue: 0x66 / 255.0),
                  Color(.sRGB, red: 0x22 / 255.0, green: 0x96 / 255.0, blue: 0xD8 / 255.0)],
         startPoint: .top, endPoint: .bottom)
-    static func width(height: Double) -> Double { height * 1.157 }
+    /// The frame's width for a height: the ink box, rings and strokes included (the nodes are
+    /// 1.157 times wider apart than tall, as printed).
+    static func width(height: Double) -> Double { height * 2 * ((0.5 - inset) * 1.157 + inset) }
+    /// Node centre to the ink's edge, over the height: ring radius 0.075 plus half the 0.045 stroke.
+    private static let inset = 0.075 + 0.045 / 2
 
     func path(in rect: CGRect) -> Path {
         let (cx, cy) = (rect.midX, rect.midY)
-        let ry = rect.height * 0.42, rx = ry * 1.157, sy = ry * 0.49
+        let side = min(rect.width, rect.height)
+        let r = side * 0.075, line = side * 0.045
+        // the ink fills the rect, no more: an image of the frame (the settings toolbar) cut the
+        // outer rings when the nodes sat at 0.42 of the height
+        let ry = rect.height / 2 - side * Self.inset, rx = ry * 1.157, sy = ry * 0.49
         let top = CGPoint(x: cx, y: cy - ry), bottom = CGPoint(x: cx, y: cy + ry), centre = CGPoint(x: cx, y: cy)
         let ul = CGPoint(x: cx - rx, y: cy - sy), ur = CGPoint(x: cx + rx, y: cy - sy)
         let ll = CGPoint(x: cx - rx, y: cy + sy), lr = CGPoint(x: cx + rx, y: cy + sy)
         let edges = [(centre, ul), (centre, ur), (centre, ll), (centre, lr),
                      (top, ll), (top, lr), (bottom, ul), (bottom, ur),
                      (top, ul), (top, ur), (bottom, ll), (bottom, lr)]
-        let side = min(rect.width, rect.height)
-        let r = side * 0.075, line = side * 0.045
         var lines = Path()
         for (a, b) in edges { // stop at the rings, which stay open
             let d = hypot(b.x - a.x, b.y - a.y), (ux, uy) = ((b.x - a.x) / d, (b.y - a.y) / d)
@@ -38,68 +44,105 @@ struct FMGlyph: Shape {
     }
 }
 
-/// The repair button: the glyph alone on a card in the glyph's colours, so the AI feature is
-/// identifiable (HIG generative-ai.md:16) with colour on the one primary action (color.md:39),
-/// and "Repair" under it like a toolbar item's label. Pointing at it brings up a soft glow in
-/// the same colours; while it works the glow breathes and the label says so
-/// (generative-ai.md:38-39). Under Reduce Motion the glow fades in and out without moving.
+/// The repair button: the glyph and "Repair" in a capsule outlined in the glyph's colours, so
+/// the AI action is identifiable (HIG generative-ai.md:16) and reads as a button with a verb
+/// (buttons.md:27). Pointing at it brings up a soft glow in the same colours. While it works a
+/// light runs round the outline and the label says so (generative-ai.md:38-39), from 150 ms
+/// on: a rule answers at once and the model in 0.25-0.7 s, and a shorter flash would flicker.
+/// When the repair lands, the same capsule becomes Accept: it drops the glyph and narrows,
+/// so the choice reads as the result of the click. Under Reduce Motion nothing runs or moves.
 struct RepairButton: View {
-    let working: Bool
+    enum Phase { case offer, working, accept }
+    let phase: Phase
     let action: () -> Void
     @ViewState private var hovering = false
-    @ViewState private var breathing = false
+    @ViewState private var showsWork = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    private var lit: Bool { hovering || working }
+    private var title: String { phase == .accept ? "Accept" : showsWork ? "Repairing…" : "Repair" }
+    private var running: Bool { showsWork && !reduceMotion }
 
     var body: some View {
+        // the capsule is drawn here, in the one view that lives through all three phases
         Button(action: action) {
-            VStack(spacing: 2) {
-                FMGlyph().fill(FMGlyph.gradient)
-                    .frame(width: FMGlyph.width(height: 16), height: 16)
-                    .frame(width: 32, height: 24)
-                    .background {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Theme.card)
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(FMGlyph.gradient, lineWidth: 1))
-                    }
-                    .background { glow }
-                Text(working ? "Repairing…" : "Repair")
-                    .font(Theme.note)
-                    .foregroundStyle(Theme.textMuted)
-                    .fixedSize()
+            HStack(spacing: 5) {
+                if phase != .accept {
+                    FMGlyph().fill(FMGlyph.gradient)
+                        .frame(width: FMGlyph.width(height: 12), height: 12)
+                        .transition(.opacity.animation(.easeIn(duration: 0.1)))
+                }
+                // the word swaps at once (no cross-fade) and moves with the capsule's edge, in a
+                // frame clipped as it reshapes: a longer word is revealed from its start
+                ZStack(alignment: .leading) {
+                    Text(title).fixedSize().contentTransition(.identity)
+                }
+                .clipped()
             }
-            .frame(minWidth: 64) // "Repairing…" is wider: the pane does not shift
-            .contentShape(Rectangle())
+            // the panel's chip padding: as tall as Revert beside it
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .foregroundStyle(Theme.text)
+            .background(Theme.card)
+            // the glyph fading out as the capsule narrows stays inside it
+            .clipShape(Capsule())
+            .overlay { outline }
+            .contentShape(Capsule())
         }
         .buttonStyle(Pressable())
-        .disabled(working)
+        .background { glow }
+        .disabled(phase == .working)
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35), value: lit)
         // not withAnimation: the panel's outermost `.transaction` drops animations from above;
         // an `.animation(_:value:)` this deep wins over it
-        .onChange(of: working, initial: true) { _, now in breathing = now && !reduceMotion }
-        .accessibilityLabel(working ? "Repairing" : "Repair")
-        .help("Repair the source: rules first, then Apple Intelligence on this Mac. You check the result.")
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35), value: hovering)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.toggle, value: showsWork)
+        .task(id: phase) {
+            guard phase == .working else { showsWork = false; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { showsWork = true }
+        }
+        .accessibilityLabel(phase == .working ? "Repairing" : title)
+        .help(phase == .accept ? "Keep the repair. Check it first: a repair that compiles can still be wrong."
+              : "Repair the source: rules first, then Apple Intelligence on this Mac. You check the result.")
     }
 
-    /// Blurred copy of the card, larger and fading in when lit.
+    /// The gradient outline; running, a light goes round it once per 1.2 s over a faint copy.
+    /// Both layers always there, faded in and out, so the outline stays one shape.
+    private var outline: some View {
+        ZStack {
+            Capsule().strokeBorder(FMGlyph.gradient.opacity(running ? 0.25 : 1), lineWidth: 1)
+            TimelineView(.animation(paused: !running)) { context in
+                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                Capsule().strokeBorder(AngularGradient(stops: Self.light, center: .center, angle: .degrees(turn * 360)), lineWidth: 1)
+            }
+            .opacity(running ? 1 : 0)
+        }
+    }
+
+    /// A comet: clear, then the glyph's top colour brightening into its bottom one.
+    private static let light: [Gradient.Stop] = {
+        let top = Color(.sRGB, red: 0x9B / 255.0, green: 0xEB / 255.0, blue: 0x66 / 255.0)
+        let bottom = Color(.sRGB, red: 0x22 / 255.0, green: 0x96 / 255.0, blue: 0xD8 / 255.0)
+        return [.init(color: top.opacity(0), location: 0), .init(color: top.opacity(0), location: 0.4),
+                .init(color: top, location: 0.85), .init(color: bottom, location: 0.99), .init(color: bottom.opacity(0), location: 1)]
+    }()
+
+    /// Blurred copy of the capsule, fading in under the pointer (not while working: the
+    /// running light says enough).
     private var glow: some View {
-        RoundedRectangle(cornerRadius: 8)
+        Capsule()
             .fill(FMGlyph.gradient)
-            .padding(-3)
-            .blur(radius: 6)
-            .opacity(lit ? (breathing ? 0.35 : (scheme == .dark ? 0.6 : 0.5)) : 0)
-            .scaleEffect(reduceMotion ? 1 : (lit ? 1 : 0.85))
-            .animation(breathing ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .smooth(duration: 0.35), value: breathing)
+            .padding(-2)
+            .blur(radius: 5)
+            .opacity(hovering && phase != .working ? (scheme == .dark ? 0.5 : 0.4) : 0)
+            .scaleEffect(reduceMotion ? 1 : (hovering && phase != .working ? 1 : 0.9))
     }
 
-    /// Dims while pressed, like the panel's other buttons (Chip).
+    /// Dims while pressed, like the panel's chips.
     private struct Pressable: ButtonStyle {
-        @Environment(\.isEnabled) private var enabled
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.7 : (enabled ? 1 : 0.85))
+            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
         }
     }
 }

@@ -57,7 +57,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             host.view.layoutSubtreeIfNeeded()
             let item = NSTabViewItem(viewController: host)
             item.label = pane.rawValue
-            item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
+            item.image = pane.image
             tabs.addTabViewItem(item)
         }
         tabs.selectedTabViewItemIndex = min(UserDefaults.standard.integer(forKey: Panes.key), SettingsPane.allCases.count - 1)
@@ -184,14 +184,36 @@ private final class PaneController: NSViewController {
 }
 
 enum SettingsPane: String, CaseIterable {
-    case general = "General", compilation = "Compilation", fonts = "Fonts"
+    case general = "General", compilation = "Compilation", fonts = "Fonts", intelligence = "AI"
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .compilation: "hammer"
         case .fonts: "textformat"
+        case .intelligence: "sparkles" // fallback only: the toolbar shows the repair glyph
         }
+    }
+
+    /// The toolbar image: an SF Symbol, or for AI the repair glyph drawn as a template,
+    /// monochrome like its neighbours. A plain image is scaled to the toolbar's 28 pt slot
+    /// (1.75 times its 16 pt height here), SF Symbols are not: the glyph's ink and margins are
+    /// set so it lands like the hammer (ink ~22 pt tall, bottom 5 pt above the label): its thin
+    /// open lines read smaller than a solid symbol of the same box, so it is a little taller
+    /// than the gear's 21 pt [measured in a toolbar render; edge to edge it came out 28 pt
+    /// tall, 1 pt above the label; at 19 pt it looked too small].
+    @MainActor var image: NSImage? {
+        guard self == .intelligence else { return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        let canvas = NSSize(width: 18, height: 16), ink = 12.6, bottom = 2.6
+        let renderer = ImageRenderer(content: FMGlyph().fill(Color.black)
+            .frame(width: FMGlyph.width(height: ink), height: ink)
+            .padding(.bottom, bottom)
+            .frame(width: canvas.width, height: canvas.height, alignment: .bottom))
+        renderer.scale = 2
+        guard let cg = renderer.cgImage else { return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        let image = NSImage(cgImage: cg, size: canvas)
+        image.isTemplate = true
+        return image
     }
 }
 
@@ -203,6 +225,9 @@ struct SettingsView: View {
     /// Which font list is open ("text", "math"), so only one is and Esc closes it.
     @ViewState private var openPicker: String?
     @ViewState private var showHelp = false
+    /// Apple Intelligence's state for its pane, read when the pane shows and when Hbar comes
+    /// back to the front.
+    @ViewState private var availability = Repair.availability
     /// HIG accessibility.md:96: no motion under Reduce Motion.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -212,6 +237,7 @@ struct SettingsView: View {
             case .general: general
             case .compilation: compilation
             case .fonts: fontFields
+            case .intelligence: intelligence
             }
             if pane == .general {
                 // symbol in the rows' symbol column, button in their controls' column
@@ -300,13 +326,128 @@ struct SettingsView: View {
         } status: { EmptyView() }
     }
 
+    /// Apple Intelligence and Hbar's use of it: the state beside the repair glyph, Hbar's own
+    /// switch, the way to the system's switch (settings.md:24; a copy of it would be redundant,
+    /// :14), and where the model runs (generative-ai.md:20, 22).
+    @ViewBuilder private var intelligence: some View {
+        let state = intelligenceState
+        Group {
+            HStack(alignment: .center, spacing: 12) {
+                aiLogo
+                // the words change with the logo, on the same curve: the old blur out as the
+                // new blur in (blurReplace, macOS 14; a fade under Reduce Motion)
+                VStack(alignment: .leading, spacing: 2) {
+                    ZStack(alignment: .leading) {
+                        Text(state.title).font(Theme.section).id(state.title).transition(textChange)
+                    }
+                    ZStack(alignment: .leading) {
+                        Text(state.detail).font(Theme.note).foregroundStyle(Theme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id(state.detail).transition(textChange)
+                    }
+                }
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.sweep, value: state.title + state.detail)
+            }
+            // 20 pt down to the options (8 between them): the header reads as its own block
+            .padding(.bottom, 12)
+            field("Repair", symbol: "bandage") {
+                Button { model.usesAI.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.usesAI ? "checkmark.square.fill" : "square")
+                        Text("Use Apple Intelligence")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textMuted)
+            } status: { EmptyView() }
+            field("Setup", symbol: "switch.2") {
+                // Apple Intelligence lives in the Siri pane on macOS 27
+                Button("Open System Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!)
+                }
+                .buttonStyle(Chip(selected: true))
+                // nothing to turn on there on an older macOS or an unsupported Mac
+                .disabled(availability == .needsNewerMacOS || availability == .notEligible)
+            } status: { EmptyView() }
+            field("Privacy", symbol: "hand.raised") {
+                Text("Runs locally on this Mac. No servers.").foregroundStyle(Theme.textMuted)
+            } status: { EmptyView() }
+        }
+        // back from System Settings, Hbar becomes active again: the state may have changed
+        .onAppear { availability = Repair.availability }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            availability = Repair.availability
+        }
+    }
+
+    /// The old words blur out quickly, the new ones blur in on the logo's curve just after: run
+    /// together, the two overlapped for ~0.3 s and read as a smudge [frame captures].
+    private var textChange: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: AnyTransition(.blurReplace).animation(Motion.sweep.delay(0.12)),
+                                              removal: AnyTransition(.blurReplace).animation(.easeIn(duration: 0.12)))
+    }
+
+    /// The repair glyph, in colour only while Hbar uses Apple Intelligence (like the panel). The
+    /// colour grows from the glyph's centre out past its corners behind a soft edge when Repair
+    /// is switched on, and shrinks back into the centre when off; under Reduce Motion it fades
+    /// instead (accessibility.md:96).
+    private var aiLogo: some View {
+        let lit = availability == .ready && model.usesAI
+        let height = 32.0, width = FMGlyph.width(height: height)
+        // the solid 70% of the disc reaches the corners; the outer 30% is the soft edge
+        let diameter = 2 * (width * width + height * height).squareRoot() / 2 / 0.7
+        return ZStack {
+            FMGlyph().fill(Theme.textDim)
+            FMGlyph().fill(FMGlyph.gradient)
+                .mask {
+                    Circle()
+                        .fill(RadialGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+                                             center: .center, startRadius: 0, endRadius: diameter / 2))
+                        .frame(width: diameter, height: diameter)
+                        // not 0: a singular transform; at 0.001 the disc is a hundredth of a point
+                        .scaleEffect(lit || reduceMotion ? 1 : 0.001)
+                }
+                .opacity(reduceMotion && !lit ? 0 : 1)
+        }
+        .frame(width: width, height: height)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.sweep, value: lit)
+        .accessibilityHidden(true)
+    }
+
+    /// The pane's header: a status word and one line on what to do.
+    private var intelligenceState: (title: String, detail: String) {
+        let hint = Self.languageMismatch.map { "Siri's language (\($0.siri)) must match the system's (\($0.system))." }
+        switch availability {
+        case .ready: return model.usesAI ? ("Ready", Repair.modelName.map { "\($0), on this Mac." } ?? "Apple's on-device model, on this Mac.")
+            : ("Off in Hbar", "Other apps keep Apple Intelligence.")
+        case .needsNewerMacOS: return ("Needs macOS 26", "Apple Intelligence came with macOS 26.")
+        case .notEligible: return ("Not on this Mac", "Apple Intelligence needs a supported Mac.")
+        case .turnedOff: return ("Turned off", hint ?? "Turn it on in System Settings.")
+        case .notReady: return ("Not ready", hint ?? "The model may still be downloading.")
+        case .unavailable: return ("Unavailable", hint ?? "See System Settings.")
+        }
+    }
+
+    /// Siri's language and the system's, by name, when they are different languages: Apple
+    /// Intelligence needs them to match (a frequent trap for French Macs with Siri in English).
+    /// Read from undocumented preferences, so only a hint; nil when unknown.
+    private static var languageMismatch: (siri: String, system: String)? {
+        guard let siri = UserDefaults(suiteName: "com.apple.assistant.backedup")?.string(forKey: "Session Language"),
+              let system = Locale.preferredLanguages.first,
+              let a = Locale(identifier: siri).language.languageCode, let b = Locale(identifier: system).language.languageCode,
+              a != b else { return nil }
+        let name = { (code: Locale.LanguageCode) in Locale.current.localizedString(forLanguageCode: code.identifier) ?? code.identifier }
+        return (name(a), name(b))
+    }
+
     /// Asks first (HIG Alerts: an uncommon action that cannot be undone). Reset is the default
     /// button: the person chose it, as with Empty Trash (alerts.md:42).
     private func confirmReset() {
         guard let window = NSApp.keyWindow else { return }
         let alert = NSAlert()
         alert.messageText = "Reset all settings?"
-        alert.informativeText = "Startup, the shortcut, compilation and fonts go back to their defaults. Your preamble and background stay."
+        alert.informativeText = "Startup, the shortcut, compilation, fonts and AI go back to their defaults. Your preamble and background stay."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [model] response in
@@ -410,6 +551,11 @@ struct SettingsView: View {
         case .fonts: [
             ("Text font", "Any installed font. Needs lualatex or xelatex."),
             ("Math font", "Unticked: matches the text font (Libertinus Serif gets Libertinus Math).\nTicked: your pick, among fonts made for maths."),
+        ]
+        case .intelligence: [
+            ("Repair", "Off: Hbar shows no repair. Other apps keep Apple Intelligence."),
+            ("Setup", "Apple Intelligence itself is turned on there, for every app."),
+            ("Privacy", "The model runs locally, with no server: formulas never leave this Mac."),
         ]
         }
     }
