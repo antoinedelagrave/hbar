@@ -801,9 +801,9 @@ struct EditorView: View {
                             .animation(toggle, value: model.showPreamble)
                         Text("Preamble")
                     }
-                    .foregroundStyle(Theme.textMuted)
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
+                    .hoverText()
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -1073,6 +1073,7 @@ struct Chip: ButtonStyle {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
                 .foregroundStyle(selected ? Theme.text : Theme.textMuted)
+                .hoverFill() // over the card, under the label
                 .background { if card { Color.clear.cardBackground(radius: 5) } }
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
                 .contentShape(Rectangle())
@@ -1089,6 +1090,34 @@ extension View {
             Color.clear.cardBackground(radius: 5)
                 .matchedGeometryEffect(id: selected, in: group, isSource: false)
         }
+    }
+
+    /// Pointer feedback for the app's own controls (native ones bring theirs): a fill fading in
+    /// under the pointer, no movement (HIG motion.md:16; a tint, not scale, for controls with
+    /// little room around them, pointing-devices.md:57). None on a disabled control.
+    func hoverFill(radius: Double = 5) -> some View { modifier(Hover(radius: radius)) }
+    /// The same for bare text buttons (checkboxes, disclosure): their muted text brightens to
+    /// the label colour, where a fill would box the text.
+    func hoverText() -> some View { modifier(Hover(radius: nil)) }
+}
+
+private struct Hover: ViewModifier {
+    /// The fill's corner radius; nil brightens the text instead.
+    let radius: Double?
+    @ViewState private var inside = false
+    @Environment(\.isEnabled) private var enabled
+    func body(content: Content) -> some View {
+        let on = inside && enabled
+        Group {
+            if let radius {
+                content.background(Theme.hover.opacity(on ? 1 : 0), in: RoundedRectangle(cornerRadius: radius))
+            } else {
+                content.foregroundStyle(on ? Theme.text : Theme.textMuted)
+            }
+        }
+        .onHover { inside = $0 }
+        // deeper than the panel's outermost `.transaction`, so it wins over it
+        .animation(Motion.hover, value: on)
     }
 }
 
@@ -1107,6 +1136,8 @@ struct Unroll: ViewModifier {
 /// a run-loop turn after SwiftUI, a gap a fast start would show.
 enum Motion {
     static let toggle = Animation.snappy(duration: 0.2)
+    /// A colour fade, kept under Reduce Motion: nothing moves.
+    static let hover = Animation.easeOut(duration: 0.15)
     static let unfoldDuration = 0.3
     static let curve = [0.4, 0.0, 0.2, 1.0]
     static let unfold = Animation.timingCurve(curve[0], curve[1], curve[2], curve[3], duration: unfoldDuration)

@@ -86,6 +86,8 @@ struct FontPicker: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                // the keyboard's highlight stays where ↑↓ left it
+                                .hoverFill(radius: 0)
                                 .background(i == highlighted ? Theme.selection : .clear)
                                 .contentShape(Rectangle())
                                 .onTapGesture { pick(name) }

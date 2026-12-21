@@ -72,7 +72,7 @@ struct ValueStepper: View {
         let enabled = direction < 0 ? value > range.lowerBound : value < range.upperBound
         return Button { nudge(direction) } label: {
             // the whole 26 x 24 pt is the click target, not just the glyph
-            Image(systemName: symbol).imageScale(.small).frame(width: 26, height: 24).contentShape(Rectangle())
+            Image(systemName: symbol).imageScale(.small).frame(width: 26, height: 24).hoverFill(radius: 4).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // label colour: in the secondary grey, next to the number, they read as disabled

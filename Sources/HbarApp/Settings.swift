@@ -280,7 +280,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Theme.textMuted)
+            .hoverText()
             .disabled(!model.isAppBundle)
         } status: {
             if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
@@ -296,7 +296,7 @@ struct SettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Theme.textMuted)
+            .hoverText()
         } status: { EmptyView() }
         field("Shortcut", symbol: "command") {
             ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
@@ -371,7 +371,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Theme.textMuted)
+                .hoverText()
             } status: { EmptyView() }
             field("Setup", symbol: "switch.2") {
                 // Apple Intelligence lives in the Siri pane on macOS 27
@@ -508,7 +508,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Theme.textMuted)
+                .hoverText()
                 if options.separateMathFont {
                     FontPicker(title: model.fonts?.mathFamily(tex: options.mathFont) ?? (options.mathFont.isEmpty ? "From the preamble" : options.mathFont),
                                choices: model.fonts?.math.map(\.family) ?? [], open: $openPicker, id: "math") { family in

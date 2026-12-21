@@ -17,6 +17,9 @@ enum Theme {
     /// Decoration only (grips, tracks, outlines), never text: too faint to read.
     static let textDim = Color(nsColor: .tertiaryLabelColor)
     static let selection = Color(nsColor: .selectedTextBackgroundColor)
+    /// Under the pointer (Hover): the system fill for medium shapes, translucent, so it works
+    /// on the cards and on the glass alike.
+    static let hover = Color(nsColor: .tertiarySystemFill)
     /// Harvard crimson in light mode, a lighter rose in dark (crimson is 2.2:1 on the dark
     /// text background): both above 4.5:1 on the cards and the glass, where systemRed falls to
     /// 3.2:1 in light mode.

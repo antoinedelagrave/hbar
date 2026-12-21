@@ -47,7 +47,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 
 ### Frontend (following Apple's HIG)
 
-- Mouse hovering animations on all buttons and functionalities.
+- ~~Mouse hovering animations on all buttons and functionalities.~~
 - Redo the Dock icon with Icon Composer.
 - ~~Make sure the settings gear icon is the correct one.~~
 - ~~Change settings' section formatting (done button being with the reset one at the bottom, the question mark icons are incredibly repetitive which is a sign of bad design).~~
