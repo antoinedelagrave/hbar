@@ -4,9 +4,12 @@ import HbarCore
 let usage = """
     usage: hbar render [--mode display|inline|text|align] [--size PT] [--preamble FILE]
                        [--engine pdflatex|lualatex|xelatex] [-o OUT.pdf] SOURCE
+           hbar repair [--mode MODE] [--preamble FILE] [--engine ENGINE] SOURCE
            hbar source FILE.pdf
            hbar --version
-    SOURCE '-' reads stdin. OUT defaults to equation.pdf.
+    SOURCE '-' reads stdin. OUT defaults to equation.pdf. repair needs Apple Intelligence
+    (macOS 26+) and prints a source that compiles, from rules or from the model, or two
+    separated by a line OR when the source reads two ways; check it before using it.
     """
 
 func fail(_ msg: String) -> Never {
@@ -25,8 +28,8 @@ let command = args.removeFirst()
     return args[i + 1]
 }
 
-switch command {
-case "render":
+/// The options render and repair share, then the source (the one argument left).
+@MainActor func equationAndOptions() -> (Equation, CompileOptions) {
     var eq = Equation(source: "")
     if let m = option("--mode") {
         guard let mode = Mode.allCases.first(where: { "\($0)" == m }) else { fail("unknown mode \(m)") }
@@ -45,13 +48,53 @@ case "render":
         guard let engine = Engine(rawValue: e) else { fail("unknown engine \(e)") }
         options.engine = engine
     }
-    let out = option("-o") ?? "equation.pdf"
+    return (eq, options)
+}
+
+@MainActor func readSource() -> String {
     guard args.count == 1 else { fail(usage) }
-    eq.source = args[0] == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : args[0]
+    return args[0] == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : args[0]
+}
+
+switch command {
+case "render":
+    let (blank, options) = equationAndOptions()
+    var eq = blank
+    let out = option("-o") ?? "equation.pdf"
+    eq.source = readSource()
     do {
         try render(eq, options: options).write(to: URL(fileURLWithPath: out))
     } catch {
         fail("\(error)")
+    }
+case "repair":
+    let (blank, options) = equationAndOptions()
+    var eq = blank
+    eq.source = readSource()
+    // as in the app: no Apple Intelligence, no repair, rules included
+    if let reason = Repair.unavailableReason { fail(reason) }
+    let error: TeXError
+    do {
+        let unresolved = try renderReporting(eq, options: options).unresolved
+        // compiles; references that print ?? are the one thing left to offer
+        if !unresolved.isEmpty, let p = await Repair.withoutReferences(eq, keys: unresolved, options: options) {
+            print(p.equation.source)
+        } else {
+            print(eq.source)
+        }
+        exit(0)
+    } catch let e as TeXError {
+        error = e
+    } catch {
+        fail("\(error)")
+    }
+    guard Repair.canTry(eq, error: error) else { fail("not an error in the source:\n\(error.summary)") }
+    do {
+        let proposals = try await Repair.propose(for: eq, error: error, options: options)
+        guard !proposals.isEmpty else { fail("no repair that compiles; TeX said:\n\(error.summary)") }
+        print(proposals.map(\.equation.source).joined(separator: "\nOR\n"))
+    } catch {
+        fail("repair failed: \(error.localizedDescription)")
     }
 case "source":
     guard args.count == 1, let pdf = FileManager.default.contents(atPath: args[0]) else { fail(usage) }

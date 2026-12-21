@@ -188,8 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// change (grips, error line) is one step.
     private func place(unfoldFrom start: Double? = nil) {
         guard let button = item.button, let bar = button.window, let display = bar.screen ?? NSScreen.main else { return }
-        let preambleToggled = model.showPreamble != placedPreamble
+        let preambleToggled = model.showPreamble != placedPreamble || model.issueShown != placedIssue
         placedPreamble = model.showPreamble
+        placedIssue = model.issueShown
         if unfolding { return } // the animation's end places again
         let screen = display.visibleFrame
         // not fittingSize: it would read back hostHeight
@@ -225,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostHeight: NSLayoutConstraint!
     private var unfolding = false
     private var placedPreamble = false
+    private var placedIssue = false
     /// The glass's height when an opening starts: the top row and its padding.
     private static let foldedHeight = 48.0
 
@@ -377,7 +379,10 @@ final class Host<Content: View>: NSHostingView<Content> {
 
 @MainActor @Observable
 final class Model {
-    var source = ""
+    var source = "" {
+        // typing over a repair keeps it: only Revert brings the old source back
+        didSet { if let repair, source != repair.fixed { self.repair = nil } }
+    }
     var mode = Mode.display
     var fontSize = 36.0
     /// The preamble in the editor. Saved as the user's own unless it came from a reopened PDF.
@@ -398,6 +403,38 @@ final class Model {
     }
     var pdf: Data?
     var error: String?
+    /// What the Repair button would work on: the render that failed (when a rule or the model
+    /// can try), or references that printed ??; nil hides the button.
+    var repairable: (job: Job, problem: Problem)?
+    enum Problem { case error(TeXError), unresolved([String]) }
+    /// A repair is being asked for (`startRepair`); a new job cancels it.
+    var repairing = false
+    private var repairTask: (job: Job, task: Task<Void, Never>)?
+    /// Apple Intelligence could run at the last render: without it, nothing in the panel looks
+    /// like AI (no repair, no gradient edge).
+    var aiReady = false
+    /// A repaired source in the editor, waiting for Accept or Revert.
+    var repair: PendingRepair?
+    struct PendingRepair {
+        let original: String
+        /// One, or two when the source reads two ways; `shown` is in the editor.
+        let proposals: [Repair.Proposal]
+        var shown = 0
+        var fixed: String { proposals[shown].equation.source }
+        /// The shown one was written by Apple Intelligence, not by a rule (the row says so only
+        /// then): \betaa's first reading can be the model's, its second the rule's.
+        var byModel: Bool { proposals[shown].byModel }
+    }
+    /// The last repair found nothing that compiles, or failed; cleared by the next render.
+    var repairNote: String?
+    /// The span the shown repair wrote, for the source editor to flash.
+    var repairMark: EditorMark?
+    /// The issue pane under the preview has something to say (the app delegate unfolds the
+    /// panel when this changes, as for the preamble).
+    var issueShown: Bool {
+        repair != nil || openError != nil || error != nil || hotKeyFailed
+            || { if case .unresolved? = repairable?.problem { true } else { false } }()
+    }
     /// A reopen that found no equation: shown over `error` until the next render or reopen, so a
     /// render error it covers comes back (HIG accessibility.md:92, no time-boxed messages).
     var openError: String?
@@ -454,12 +491,18 @@ final class Model {
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
     /// (preamble, background, box heights) is not a setting.
-    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin }
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI }
 
     func resetSettings() {
         options = CompileOptions()
         shortcut = .standard
         if opensAtLogin { setOpensAtLogin(false) }
+        usesAI = true
+    }
+    /// Hbar's own switch for AI repair (the Apple Intelligence pane); Apple Intelligence itself
+    /// is the system's switch, for every app. Off, Hbar shows nothing of the feature.
+    var usesAI = UserDefaults.standard.object(forKey: "usesAppleIntelligence") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(usesAI, forKey: "usesAppleIntelligence") }
     }
     var options = UserDefaults.standard.data(forKey: "compileOptions")
         .flatMap { try? JSONDecoder().decode(CompileOptions.self, from: $0) } ?? CompileOptions() {
@@ -517,29 +560,103 @@ final class Model {
     }
 
     /// What a render depends on: changing either re-renders. pdflatex cannot take fonts by
-    /// name, so the app leaves them out there (the settings say so) rather than failing.
-    struct Job: Equatable { let equation: Equation; let options: CompileOptions }
+    /// name, so the app leaves them out there (the settings say so) rather than failing. `ai`
+    /// (Hbar's switch) is in it so that flipping the switch shows or hides the repair at once.
+    struct Job: Equatable { let equation: Equation; let options: CompileOptions; var ai = true }
     var job: Job {
         var o = options
         if o.engine == .pdflatex { (o.textFont, o.mathFont) = ("", "") }
         o.separateMathFont = false // UI state: toggling it alone must not re-render
-        return Job(equation: equation, options: o)
+        return Job(equation: equation, options: o, ai: usesAI)
     }
 
     /// Called from .task(id: job): SwiftUI cancels it when the job changes, which is the debounce.
     func render(_ job: Job) async {
         openError = nil // the job changed: a new action
-        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; return }
+        repairNote = nil
+        if let running = repairTask, running.job != job { // edited: the repair is for an old source
+            running.task.cancel()
+            repairTask = nil
+            repairing = false
+        }
+        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; repairable = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
-        let result = await Task.detached { Result { try HbarCore.render(job.equation, options: job.options) } }.value
+        let result = await Task.detached { Result { try HbarCore.renderReporting(job.equation, options: job.options) } }.value
         guard !Task.isCancelled else { return }
+        // asked per render, not per draw (a call into the system); Apple Intelligence can be
+        // turned on or off while Hbar runs
+        aiReady = job.ai && Repair.unavailableReason == nil
         switch result {
-        case .success(let data):
+        case .success(let (data, unresolved)):
             pdf = data; error = nil
+            // removing them is a rule, and rules come with the AI feature only
+            repairable = unresolved.isEmpty || !aiReady ? nil : (job, .unresolved(unresolved))
             lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
-        case .failure(let e): error = "\(e)"
+        case .failure(let e):
+            error = "\(e)"
+            if aiReady, let tex = e as? TeXError, Repair.canTry(job.equation, error: tex) {
+                repairable = (job, .error(tex))
+            } else {
+                repairable = nil
+            }
         }
+    }
+
+    /// Asks the rules, then the on-device model, for a source that compiles and puts it in the
+    /// editor, where the preview renders it; the person accepts or reverts it (HIG
+    /// generative-ai.md:34). The next edit cancels it (render).
+    func startRepair() {
+        // not done: after an edit the button stays through the debounce, where a click does
+        // nothing (the job changed); hiding it would flicker at every keystroke, dimming it is
+        // the other option
+        guard let (failed, problem) = repairable, failed == job, !repairing else { return }
+        repairing = true
+        repairTask = (failed, Task { await askRepair(failed, problem) })
+    }
+
+    private func askRepair(_ failed: Job, _ problem: Problem) async {
+        // cancelled: render already reset the state, which a newer repair may own
+        defer { if !Task.isCancelled { repairing = false; repairTask = nil } }
+        do {
+            let proposals: [Repair.Proposal]
+            switch problem {
+            case .error(let tex): proposals = try await Repair.propose(for: failed.equation, error: tex, options: failed.options)
+            case .unresolved(let keys): proposals = await Repair.withoutReferences(failed.equation, keys: keys, options: failed.options).map { [$0] } ?? []
+            }
+            guard !Task.isCancelled, job == failed else { return } // edited meanwhile: the answer is for an old source
+            guard !proposals.isEmpty else {
+                repairNote = "No repair found."
+                return
+            }
+            let pending = PendingRepair(original: source, proposals: proposals)
+            repair = pending
+            source = pending.fixed
+            repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
+            // the old error goes now: the fix compiled, and its own render waits for the debounce
+            error = nil
+            repairable = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            repairNote = "Repair failed: \(error.localizedDescription)"
+        }
+    }
+
+    func acceptRepair() { repair = nil }
+
+    /// The other reading, when there are two (HIG generative-ai.md:40, alternate results).
+    func showOtherRepair() {
+        guard var pending = repair, pending.proposals.count > 1 else { return }
+        pending.shown = (pending.shown + 1) % pending.proposals.count
+        repair = pending // before the source, so its didSet sees the shown proposal
+        source = pending.fixed
+        repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
+    }
+
+    func revertRepair() {
+        guard let original = repair?.original else { return }
+        repair = nil
+        source = original
     }
 
     func copy() {
@@ -645,8 +762,10 @@ struct EditorView: View {
             code
             display
         }
-        // the preamble unrolls and the boxes below slide down, with the glass's edge (place)
+        // the preamble and the issue pane unroll, the boxes below slide, with the glass's edge
+        // (place)
         .animation(unfold, value: model.showPreamble)
+        .animation(unfold, value: model.issueShown)
     }
 
     private var code: some View {
@@ -711,7 +830,7 @@ struct EditorView: View {
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
-            CodeEditor(text: $model.source, identifier: .source)
+            CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark)
                 .overlay { if model.source.isEmpty { hint(modeHint) } }
                 .card()
                 .frame(height: sourceHeight)
@@ -749,13 +868,87 @@ struct EditorView: View {
                 }
             }
             preview
-            if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
-                Text(error)
-                    .font(Theme.note)
-                    .foregroundStyle(Theme.error)
-                    .textSelection(.enabled)
+            if model.issueShown {
+                issuePane
+                    .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
         }
+    }
+
+    /// Under the preview, unrolled like the preamble when there is something to say: a TeX
+    /// error, references that print ??, a repair waiting for Accept or Revert; the repair
+    /// button on the right while it can help, then Accept in its place.
+    private var issuePane: some View {
+        HStack(alignment: .center, spacing: model.repair == nil ? 12 : 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let repair = model.repair {
+                    // the repair named where it lands, AI only when it is (HIG generative-ai.md:10),
+                    // with the way back next to it (:34); typing over it keeps it
+                    HStack(spacing: 6) {
+                        Text((repair.byModel ? "Repaired by Apple Intelligence" : "Repaired")
+                             + (repair.proposals.count > 1 ? " (\(repair.shown + 1) of \(repair.proposals.count))" : ""))
+                            .font(Theme.note)
+                            .foregroundStyle(Theme.textMuted)
+                        Spacer()
+                        if repair.proposals.count > 1 {
+                            Button("Other", action: model.showOtherRepair)
+                                .help("The source reads two ways: show the other repair")
+                        }
+                        Button("Revert", action: model.revertRepair)
+                            .help("Back to: " + repair.original.prefix(80) + (repair.original.count > 80 ? "…" : ""))
+                    }
+                    .buttonStyle(Chip(selected: true))
+                    // after the capsule has mostly narrowed: at once, Revert faded in under it
+                    .transition(.opacity.animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.2).delay(0.15)))
+                }
+                if let message = issueMessage {
+                    Text(message.text)
+                        .font(Theme.note)
+                        .foregroundStyle(message.isError ? Theme.error : Theme.textMuted)
+                        .textSelection(.enabled)
+                }
+                if let note = model.repairNote, model.repair == nil {
+                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // one view through Repair, Repairing… and Accept (a single `if`: branches would be
+            // two views), so its capsule reshapes from one to the next
+            if let phase = repairPhase {
+                RepairButton(phase: phase, action: phase == .accept ? model.acceptRepair : model.startRepair)
+            }
+        }
+        .padding(10)
+        // Accept taking the button's place, the rest of the row fading in around it (the
+        // panel's curve); under Reduce Motion a cross-fade
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.repair != nil)
+        // a card like the others, its edge in the repair glyph's colours: the pane belongs to it
+        // (a plain edge without Apple Intelligence: nothing AI is in it then)
+        // not done: a plain separatorColor edge for messages without AI (hotkey failure, reopen
+        // error), which the gradient frames too
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(model.aiReady ? AnyShapeStyle(FMGlyph.gradient.opacity(0.7)) : AnyShapeStyle(Theme.border), lineWidth: 1))
+    }
+
+    /// What the pane's capsule offers: Accept for a repair in the editor, else Repair while
+    /// it can help; nil hides it.
+    private var repairPhase: RepairButton.Phase? {
+        if model.repair != nil { return .accept }
+        guard model.repairable != nil, model.repairNote == nil, model.openError == nil else { return nil }
+        return model.repairing ? .working : .offer
+    }
+
+    /// The pane's line: a TeX or reopen error (red), or the references that print ?? (muted).
+    private var issueMessage: (text: String, isError: Bool)? {
+        if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
+            return (error, true)
+        }
+        if case .unresolved(let keys)? = model.repairable?.problem {
+            // compiles, but a single equation has nothing to refer to: TeX prints ??
+            return ("Unresolved: \(keys.joined(separator: ", "))", false)
+        }
+        return nil
     }
 
     /// Transparent, or a colour shown as a swatch; the colour chip opens the system colour panel.
@@ -896,4 +1089,7 @@ enum Motion {
     static let unfoldDuration = 0.3
     static let curve = [0.4, 0.0, 0.2, 1.0]
     static let unfold = Animation.timingCurve(curve[0], curve[1], curve[2], curve[3], duration: unfoldDuration)
+    /// The AI pane's logo taking or losing its colour: the same curve, slower, since nothing
+    /// waits on it.
+    static let sweep = Animation.timingCurve(curve[0], curve[1], curve[2], curve[3], duration: 0.6)
 }

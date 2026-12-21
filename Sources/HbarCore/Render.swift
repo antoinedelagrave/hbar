@@ -5,11 +5,20 @@ public struct TeXError: Error, CustomStringConvertible {
     /// `l.<n>` line; n counts from the top of the wrapped document.
     public let summary: String
     public let log: String
+    /// The summary is TeX's own error from its log, so about the source: not a missing engine, a
+    /// timeout or a refused option, which no repair of the source can fix.
+    public var fromLog = false
     public var description: String { summary }
 }
 
 /// Source to a cropped PDF, scaled to `fontSize`, carrying LaTeXiT-compatible metadata.
 public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) throws -> Data {
+    try renderReporting(eq, options: options).pdf
+}
+
+/// `render`, plus the \ref and \cite keys TeX could not resolve: a single equation has no
+/// document to resolve them in, so they compile and print ?? or [?].
+public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOptions()) throws -> (pdf: Data, unresolved: [String]) {
     // every front end and every reopened PDF passes here; inf or nan would reach the MediaBox
     guard Equation.sizes.contains(eq.fontSize) else {
         throw TeXError(summary: "font size \(eq.fontSize) pt is outside \(Int(Equation.sizes.lowerBound))-\(Int(Equation.sizes.upperBound)) pt", log: "")
@@ -23,7 +32,22 @@ public func render(_ eq: Equation, options: CompileOptions = CompileOptions()) t
     guard Equation.sizes.contains(classSize) else {
         throw TeXError(summary: "unexpected class font size \(classSize) pt in the TeX log", log: log)
     }
-    return try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq), background: eq.background)
+    let stamped = try stamp(pdf, scale: eq.fontSize / classSize, tag: LaTeXiT.tag(for: eq), background: eq.background)
+    return (stamped, unresolvedReferences(inLog: log))
+}
+
+/// Keys in "LaTeX Warning: Reference `key' on page 1 undefined" (and Citation), in order.
+/// TeX wraps log lines at 79 characters, anywhere (inside a key, inside "on page"): the
+/// newlines are dropped before matching. The key stops at the next opening quote too: the log
+/// is the preamble's to write (\typeout), and an unclosed key scanned to the end of the log
+/// for every warning (4000 lines: 40 s per render).
+func unresolvedReferences(inLog log: String) -> [String] {
+    var keys: [String] = []
+    for m in log.replacing("\n", with: "").matches(of: /LaTeX Warning: (?:Reference|Citation) [`'‘]([^`'‘’]*)['’]\s+on page/) {
+        let key = String(m.1)
+        if !key.isEmpty, !keys.contains(key) { keys.append(key) }
+    }
+    return keys
 }
 
 func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
@@ -52,12 +76,13 @@ func compile(_ tex: String, options: CompileOptions) throws -> (Data, String) {
     if p.terminationStatus == 0, let pdf = try? Data(contentsOf: dir.appendingPathComponent("eq.pdf")) {
         return (pdf, log)
     }
+    let parsed = p.terminationReason == .uncaughtSignal ? nil : errorSummary(log)
     var summary = p.terminationReason == .uncaughtSignal ? "TeX timed out after \(Int(timeout)) s"
-        : errorSummary(log) ?? "\(engine) failed (exit \(p.terminationStatus))"
+        : parsed ?? "\(engine) failed (exit \(p.terminationStatus))"
     if ([home] + privateRoots).contains(where: { summary.contains($0 + "/") }) {
         summary += "\nThe sandbox keeps TeX out of your files (/Users, /Volumes), except ~/Library/texmf: put shared .sty and .tex files there"
     }
-    throw TeXError(summary: summary, log: log)
+    throw TeXError(summary: summary, log: log, fromLog: parsed != nil)
 }
 
 /// Runs a TeX program under the sandbox in `dir`, stopped (SIGTERM) after `timeout` seconds.

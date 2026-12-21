@@ -26,6 +26,7 @@ open .build/Hbar.app
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
 - Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
 - Select fonts by name in the settings (⌘,), for both text and math.
+- Repair a source TeX rejects, with Apple Intelligence on this Mac (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
 
@@ -59,7 +60,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 
 ### Backend (functionality-based ideas)
 
-- Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.
+- ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
 - Clear button + history.
 - Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
