@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The system's semantic colours (HIG Color > System colors), which follow Dark Mode and Increase
 /// Contrast. The panel itself is glass (AppDelegate.backdrop); the cards on it are the system's
-/// text background. Only the editors' syntax colours are custom (Winc, below).
+/// text background. Only the editors' syntax colours and the error red are custom (below).
 enum Theme {
     static let card = Color(nsColor: .textBackgroundColor)
     /// The cards' edge (HIG Color, "separatorColor"): over a white window the glass is nearly
@@ -17,7 +17,10 @@ enum Theme {
     /// Decoration only (grips, tracks, outlines), never text: too faint to read.
     static let textDim = Color(nsColor: .tertiaryLabelColor)
     static let selection = Color(nsColor: .selectedTextBackgroundColor)
-    static let error = Color(nsColor: .systemRed)
+    /// Harvard crimson in light mode, a lighter rose in dark (crimson is 2.2:1 on the dark
+    /// text background): both above 4.5:1 on the cards and the glass, where systemRed falls to
+    /// 3.2:1 in light mode.
+    static let error = Color(nsColor: adaptive(light: 0xA51C30, dark: 0xE0707C))
 
     /// Winc's syntax slots (keyword, type, number, comment, function; brackets in its muted text):
     /// "Rice Paper" in light mode, "Night" in dark (github.com/DEEIX-AI/Winc, commit 6000427,

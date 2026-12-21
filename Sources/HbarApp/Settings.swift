@@ -64,6 +64,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let window = Frame(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
+        // no zoom-in from the centre on the first opening (the system's default for titled
+        // windows); it then shows in one step, like every later opening
+        window.animationBehavior = .none
         window.delegate = self
         return window
     }
@@ -232,7 +235,7 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Self.rowSpacing) {
             switch pane {
             case .general: general
             case .compilation: compilation
@@ -240,14 +243,12 @@ struct SettingsView: View {
             case .intelligence: intelligence
             }
             if pane == .general {
-                // symbol in the rows' symbol column, button in their controls' column
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    labelColumn("Defaults", symbol: "arrow.counterclockwise")
-                    // no ellipsis: the confirmation asks for no more input (HIG Buttons, Menus)
+                // no ellipsis: the confirmation asks for no more input (HIG Buttons, Menus)
+                field("Defaults", symbol: "arrow.counterclockwise") {
                     Button("Reset All", action: confirmReset)
                         .buttonStyle(Chip(selected: true))
                         .disabled(model.settingsAreDefault)
-                }
+                } status: { EmptyView() }
             }
             // its own row on every pane, so it sits as far below the last setting everywhere
             HStack {
@@ -286,6 +287,17 @@ struct SettingsView: View {
                 Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
             }
         }
+        field("Dock", symbol: "dock.rectangle") {
+            Button { model.showsInDock.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: model.showsInDock ? "checkmark.square.fill" : "square")
+                    Text("Show in Dock")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.textMuted)
+        } status: { EmptyView() }
         field("Shortcut", symbol: "command") {
             ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
         } status: {
@@ -447,7 +459,7 @@ struct SettingsView: View {
         guard let window = NSApp.keyWindow else { return }
         let alert = NSAlert()
         alert.messageText = "Reset all settings?"
-        alert.informativeText = "Startup, the shortcut, compilation, fonts and AI go back to their defaults. Your preamble and background stay."
+        alert.informativeText = "Startup, the Dock, the shortcut, compilation, fonts and AI go back to their defaults. Your preamble and background stay."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [model] response in
@@ -538,6 +550,7 @@ struct SettingsView: View {
         switch pane {
         case .general: [
             ("Startup", "Opens Hbar in the menu bar when you log in."),
+            ("Dock", "Off: Hbar lives in the menu bar only. The shortcut and Spotlight still open it."),
             ("Shortcut", "Shows and hides Hbar from any app. Needs ⌘, ⌃ or ⌥."),
             ("Updates", "Checks GitHub when you click. Updates go through Homebrew."),
             ("Reset All", "Every setting back to its default. Your preamble and background stay."),
@@ -562,16 +575,22 @@ struct SettingsView: View {
 
     /// Symbol and label, control, and the status under it (warnings, refusals), which always
     /// shows. Every row has a symbol (HIG Menus: icons for all items in a group, or none).
+    /// Every control gets the height of the tallest one (Engine's group), so single-line rows
+    /// sit at one pitch whatever their control: a checkbox row was 27 pt apart, a text field's 33.
     private func field(_ label: String, symbol: String, @ViewBuilder control: () -> some View,
                        @ViewBuilder status: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             labelColumn(label, symbol: symbol)
             VStack(alignment: .leading, spacing: 3) {
-                control()
+                // maxWidth too: with a min height alone, Check Now came out truncated
+                control().frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
                 status().fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+    static let rowHeight = 26.0
+    /// Between rows, and from the last row to the help button.
+    static let rowSpacing = 12.0
 
     /// The left column: the symbol in a slot of one width for all, so the labels line up
     /// (widest, function: 21 pt at Body), then the label. The symbol is hidden from VoiceOver:

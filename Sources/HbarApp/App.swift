@@ -77,8 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }()
 
     func applicationDidFinishLaunching(_: Notification) {
-        // a Dock icon as well as the menu bar one; the .app's Info.plist says the same
-        NSApp.setActivationPolicy(.regular)
+        // a Dock icon as well as the menu bar one, unless turned off in General
+        model.applyDockPolicy()
         host = Host(rootView: EditorView(model: model))
         host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
         panel.contentView = backdrop(around: host)
@@ -145,9 +145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hide()
     }
 
-    private func show() {
+    /// `unfold` false: back at once, as it was (the settings closing).
+    private func show(unfold: Bool = true) {
         // every opening unfolds from the top row (chosen over motion.md:16)
-        place(unfoldFrom: Self.foldedHeight)
+        place(unfoldFrom: unfold ? Self.foldedHeight : nil)
         panel.makeKeyAndOrderFront(nil)
         // summon then type: put the cursor in the source editor (the preamble's may sit above it)
         panel.makeFirstResponder(sourceTextView(in: host))
@@ -168,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panelBeforeSettings = false
     private func settingsClosed() {
         // a pinned panel never closed: showing it again would fold it and replay the unfold
-        if panelBeforeSettings && !panel.isVisible { show() }
+        if panelBeforeSettings && !panel.isVisible { show(unfold: false) }
         panelBeforeSettings = false
     }
 
@@ -491,13 +492,33 @@ final class Model {
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
     /// (preamble, background, box heights) is not a setting.
-    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI }
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock }
 
     func resetSettings() {
         options = CompileOptions()
         shortcut = .standard
         if opensAtLogin { setOpensAtLogin(false) }
         usesAI = true
+        showsInDock = true
+    }
+    /// A Dock icon (and the App menu while active) besides the menu bar one; off, Hbar is a
+    /// menu bar app only. On by default: the system may hide the menu bar icon
+    /// (the-menu-bar.md:175).
+    var showsInDock = UserDefaults.standard.object(forKey: "showsInDock") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(showsInDock, forKey: "showsInDock")
+            // a policy change deactivates the app: the settings window fell behind the
+            // previous app (logged), so it takes the front and the keys back
+            let key = NSApp.keyWindow
+            applyDockPolicy()
+            DispatchQueue.main.async {
+                NSApp.activate()
+                key?.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+    func applyDockPolicy() {
+        NSApp.setActivationPolicy(showsInDock ? .regular : .accessory)
     }
     /// Hbar's own switch for AI repair (the Apple Intelligence pane); Apple Intelligence itself
     /// is the system's switch, for every app. Off, Hbar shows nothing of the feature.
