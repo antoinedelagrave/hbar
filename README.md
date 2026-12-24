@@ -63,6 +63,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 ### Backend (functionality-based ideas)
 
 - Clear button + history.
+- Allow for external AI subscription pairing.
 - AI should point at the errors and suggest most probable fixes and the user selects.
 - Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
