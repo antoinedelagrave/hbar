@@ -34,8 +34,10 @@ public enum Repair {
         switch mode {
         case .display, .inline: return a
         case .align:
-            guard let m = a.wholeMatch(of: /\\begin\{aligned\}\s*([\s\S]*?)\s*\\end\{aligned\}/) else { return a }
-            return String(m.1)
+            // prefix and suffix, not a regex: `\s*([\s\S]*?)\s*` was cubic on a run of blanks
+            let (open, close) = ("\\begin{aligned}", "\\end{aligned}")
+            guard a.count >= open.count + close.count, a.hasPrefix(open), a.hasSuffix(close) else { return a }
+            return a.dropFirst(open.count).dropLast(close.count).trimmingCharacters(in: .whitespacesAndNewlines)
         case .text:
             guard a.hasPrefix("\\text{"), a.hasSuffix("}") else { return a }
             return String(a.dropFirst(6).dropLast())
@@ -197,8 +199,9 @@ public enum Repair {
     // computed: a Regex is not Sendable, so it cannot be a stored static. Removed through
     // `removing`, which also takes the spaces before each, so no double space is left
     static var numbering: Regex<Substring> { /\\(?:label|tag\*?)\s*\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])/ }
-    /// Reference and citation commands (\href, a link, is neither).
-    static let referenceNames = "(?:eq|page|auto|name|c|C|v|V|cpage|Cpage)?ref|[A-Za-z]*cite[A-Za-z]*"
+    /// Reference and citation commands (\href, a link, is neither). Atomic: a name is a whole
+    /// run of letters anyway, and backtracking through every `cite` in `\citecite...` was quadratic
+    static let referenceNames = "(?:eq|page|auto|name|c|C|v|V|cpage|Cpage)?ref|(?>[A-Za-z]*cite[A-Za-z]*)"
     // every bracket class excludes its opener too, here and in `packages`: an unclosed `[` or `{`
     // then stops at the next one instead of scanning to the end for each (quadratic)
     static var reference: Regex<(Substring, Substring, Substring)> {
@@ -210,13 +213,16 @@ public enum Repair {
     /// patterns: every start inside a run of blanks rescanned the run (40,000 spaces before a
     /// non-matching `x \tag{1}`: 80 s), and Swift Regex has no lookbehind to prevent it.
     static func removing(_ ranges: [Range<String.Index>], from source: String) -> String {
-        var out = "", last = source.startIndex
+        // scalars, not Characters: `out.last` re-walked a long grapheme cluster (a run of
+        // combining marks) back to its start after every match
+        var out = String.UnicodeScalarView(), last = source.startIndex
         for r in ranges {
-            out += source[last..<r.lowerBound]
+            out += source.unicodeScalars[last..<r.lowerBound]
             while let c = out.last, c == " " || c == "\t" { out.removeLast() }
             last = r.upperBound
         }
-        return out + source[last...]
+        out += source.unicodeScalars[last...]
+        return String(out)
     }
 
     /// One mechanical fix for the error, or nil when no rule applies.

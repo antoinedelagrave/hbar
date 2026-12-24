@@ -25,17 +25,30 @@ Each line: the class, where it hides, what guards it now.
 
 - Super-linear scans on untrusted text. Inputs: TeX's log and PDF (a preamble writes both,
   e.g. `\pdfobj`, `\pdfpageattr`), reopened PDFs and LaTeXiT files, pasted sources, and the
-  editor highlighting (main thread, every keystroke). Shapes: `[^\]]*` after an unclosed
-  bracket, `\s*` on both sides of an optional group, a match attempted at every position of a
-  long digit or blank run. Probe: time two sizes; x4 per doubling is quadratic. A scan after
-  TeX exits is not bounded by TeX's timeout. Guard: one test per scan (`readerScansAreLinear`,
-  `stampScansAreLinear`, `highlightingIsLinear`, `environmentRuleIsLinear`,
-  `logAndPreambleScansAreLinear`, `repairScansAreLinearOnBlanks`). Found in four review
-  rounds: owes a class-level test.
+  editor highlighting (main thread, every keystroke), and the model's reply. Shapes: `[^\]]*`
+  after an unclosed bracket, `\s*` on both sides of an optional group or of a lazy group
+  (`\s*([\s\S]*?)\s*`: cubic), `X*lit X*` with the literal inside X (`[A-Za-z]*cite[A-Za-z]*`;
+  an atomic group `(?>...)` fixes it), a match attempted at every position of a long digit or
+  blank run, and `Character` APIs (`last`, `removeLast`, `count`, `index(before:)`) called per
+  match, which walk a whole grapheme cluster. Unicode counts: a run of combining marks
+  (U+0301) is one Character, and it can sit in a `%` comment TeX skips. A scan after TeX exits
+  is not bounded by TeX's timeout. Guard: `untrustedScansAreLinear` (ScanTests.swift), every
+  pure entry point that reads untrusted text against every hostile shape: over 2 s at 2,000
+  characters or 5 s at 8,000 fails, and a call over 20 ms at 8,000 is timed at 32,000 (x10
+  fails). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
+  absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
+  passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
+  untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
+  by that test, not only by a probe of the one input that found it. Scans with inputs of their
+  own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
-  passed to TeX, shell escape. Guard: `timeoutStopsTeX`, `stoppedRenderEndsAtOnce`,
-  `texLimitsItself`, `texRunsUnderALowerLimit`. Manual: an option added after ours (TeX takes
-  the last of two flags) needs a probe with the real binary.
+  passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell
+  escape. Guard: `timeoutStopsTeX`, `stoppedRenderEndsAtOnce`, `texLimitsItself` (also with an
+  inherited `BASH_FUNC_ulimit%%`), `texRunsUnderALowerLimit` (also with SHELLOPTS=errexit),
+  `nonFiniteTimeoutRenders`; `check.sh` checks that a kill by a lower inherited CPU limit is
+  reported with that limit (a test process cannot lower its own hard limit and get it back).
+  Manual: the same message from luaotfload-tool needs a cold font cache; an option added after
+  ours (TeX takes the last of two flags) needs a probe with the real binary.
 - Code that builds with Xcode only (SwiftUI macros such as `@State` need Xcode's plugin) breaks
   `brew install` on Command Line Tools Macs. Guard: `check.sh`, CI job "app (Xcode 26)".
 - A fix applied to one element and missed on its siblings with the same property (an edge on
@@ -58,6 +71,9 @@ Each line: the class, where it hides, what guards it now.
 - Tags: `git tag` against `git ls-remote --tags origin`; a stray local tag goes public on the
   next `git push --tags`.
 - A GitHub Release, not only a tag: the in-app update check reads `releases/latest`.
+- Tag only a commit whose CI run is green: `gh run list --commit $(git rev-parse HEAD)` (the
+  full sha; a short one matches nothing); wait for a run still going. The "app (Xcode 26)" job
+  is the only check of the older toolchain users build with, and the cask ships from the tag.
 - The demo GIF retaken if the UI changed.
 
 ## Brief for a fresh reviewer (person or agent)

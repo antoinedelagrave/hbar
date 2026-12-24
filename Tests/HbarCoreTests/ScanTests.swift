@@ -1,0 +1,82 @@
+@testable import HbarCore
+import Foundation
+import Testing
+
+/// Every scan of untrusted text in HbarCore stays linear, the class five review rounds found one
+/// scan at a time: each entry point below, on each hostile shape. A call over 2 s at 2,000
+/// characters or 5 s at 8,000 fails; one slower than 20 ms at 8,000 is timed again at 32,000:
+/// linear costs x4, quadratic x16, cubic x64.
+/// A new scan of untrusted text gets an entry here; a new shape, a line in `pieces`. An entry
+/// whose scans sit behind a structural check wraps the input so it passes (the align frame, a
+/// PDF stamp accepts): a bare run returned before the scan and hid a quadratic one.
+@Test func untrustedScansAreLinear() {
+    let entries: [(String, (String) -> Void)] = [
+        ("ruleFix environment", { _ = Repair.ruleFix($0, mode: .display, error: "! LaTeX Error: Bad math environment delimiter.") }),
+        ("ruleFix numbering", { _ = Repair.ruleFix($0, mode: .display, error: "! Package amsmath Error: \\tag not allowed here.") }),
+        ("ruleFix superscript", { _ = Repair.ruleFix($0, mode: .display, error: "! Double superscript.") }),
+        ("ruleFix reference", { _ = Repair.ruleFix($0, mode: .display, error: "! Undefined control sequence.\nl.1 \\cref") }),
+        ("ruleFix text", { _ = Repair.ruleFix($0, mode: .text, error: "! Missing $ inserted.") }),
+        ("readings subscript", { _ = Repair.readingCandidates($0, error: "! Double subscript.") }),
+        ("readings glued", { _ = Repair.readingCandidates($0, error: "! Undefined control sequence.\nl.1 \\betaa") }),
+        ("undefinedCommand", { _ = Repair.undefinedCommand(in: "l.1 " + $0) }),
+        ("removingReferences", { _ = Repair.removingReferences($0, keys: ["a"]) }),
+        ("packages", { _ = Repair.packages(in: $0) }),
+        ("clean", { _ = Repair.clean($0) }),
+        ("answers", { _ = Repair.answers(from: $0) }),
+        ("unframed", { _ = Repair.unframed("\\begin{aligned}" + $0 + "\\end{aligned}", mode: .align) }),
+        ("changedRange", { _ = Repair.changedRange(from: $0, to: $0 + "x") }),
+        ("tokens", { _ = LaTeXSyntax.tokens(in: $0) }),
+        ("toggleComment", { _ = LaTeXSyntax.toggleComment($0) }),
+        ("unresolvedReferences", { _ = unresolvedReferences(inLog: $0) }),
+        ("errorSummary", { _ = errorSummary($0) }),
+        ("reader", { _ = LaTeXiT.equation(inPDF: Data(("%PDF-1.4\n" + $0).utf8)) }),
+        ("stamp", { _ = try? stamp(Data(minimalPDF($0).utf8), scale: 1, tag: "t") }),
+    ]
+    // the wrapper passes stamp's checks, so the scans behind them run
+    #expect((try? stamp(Data(minimalPDF("x").utf8), scale: 1, tag: "t")) != nil)
+    // runs of one piece, then " x" (something that does not match)
+    let pieces = [" ", "\t", "\n", "1", "a", "x\u{301}", "\u{301}", "[", "{", "(", "\\", "~", "%", "$", "_", "^", "&", "`",
+                  "\\begin{", "\\begin{equation} x ", "\\end{equation}", "\\begin{aligned}", "\\text{", "\\\\",
+                  "\\cite", "cite", "\\ref", "\\eqref{", "\\tag", "\\tag{", "\\label{", "\\notag",
+                  "\\usepackage", "\\usepackage[", "\\usepackage{", "a_", "a^", "x^{", "a_b_", "x^2^", "\\betaa",
+                  "l.1 ", "! ", "a.tex:1: ", "LaTeX Warning: Reference `", "OR\n", "```",
+                  "0 obj ", "1 0 obj ", "/Type /Page ", "/MediaBox[", "/Contents[", "trailer<<",
+                  "<latexit sha1_base64=\"", "stream\n"]
+    // and a long run, then many matches; x then combining marks is one long Character
+    let runs = [("", " "), ("", "1"), ("", "a"), ("x", "\u{301}")]
+    let matches = ["\\notag", "\\ref{a}", "\\tag{1}", "\\cite{a}", " x"]
+    // and one long control word (\citecite...cite x)
+    let words = ["cite", "ref", "tag", "a"]
+    let inputs: [(name: String, make: (Int) -> String)] =
+        pieces.map { p in (p.debugDescription, { n in String(repeating: p, count: n / p.count) + " x" }) }
+        + runs.flatMap { head, body in matches.map { m in ("\((head + body).debugDescription) run then \(m.debugDescription)", { n in
+            "%" + head + String(repeating: body, count: n / 2) + String(repeating: m, count: n / 2 / m.count) }) } }
+        + words.map { w in ("\\\(w)\(w)...", { n in "\\" + String(repeating: w, count: n / w.count) + " x" }) }
+
+    func seconds(_ work: () -> Void) -> Double {
+        let start = ContinuousClock.now
+        work()
+        let d = ContinuousClock.now - start
+        return Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+    }
+    for input in inputs {
+        let (tiny, small) = (input.make(2000), input.make(8000))
+        for (entry, work) in entries {
+            // a cubic scan would not finish at the larger sizes: over 2 s at 2,000 fails here
+            guard seconds({ work(tiny) }) < 2 else {
+                Issue.record("\(entry) on \(input.name): over 2 s at 2,000 characters"); continue
+            }
+            let t = seconds { work(small) }
+            guard t > 0.02 else { continue }
+            guard t < 5 else { Issue.record("\(entry) on \(input.name): over 5 s at 8,000 characters"); continue }
+            let ratio = seconds { work(input.make(32000)) } / seconds { work(small) }
+            #expect(ratio < 10, "\(entry) on \(input.name): x\(Int(ratio)) for x4 input")
+        }
+    }
+}
+
+/// A PDF that stamp accepts, with `run` before the page and inside its dictionary.
+private func minimalPDF(_ run: String) -> String {
+    "%PDF-1.4\n\(run)\n1 0 obj\n<< /Type /Page /Resources 2 0 R /MediaBox [0 0 1 1] \(run) >>\nendobj\n"
+        + "2 0 obj\n<< >>\nendobj\ntrailer\n<< /Size 3 >>\nstartxref\n0\n%%EOF\n"
+}
