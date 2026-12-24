@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 
 swift build --build-tests -Xswiftc -warnings-as-errors
 swift test -Xswiftc -warnings-as-errors
+# TeX killed by a lower inherited CPU limit names that limit (only a shell can set one up)
+( ulimit -t 2; .build/debug/hbar render -o /dev/null '\loop\iftrue\repeat' 2>&1 ) | grep -q 'after 2 s of CPU time' ||
+	{ echo "check.sh: a CPU-limit kill is not reported as such" >&2; exit 1; }
 
 # The app is built from a copy of the tree, outside it: a synced folder (iCloud Desktop) flags
 # files under .build as hidden, and codesign refuses that Finder information.

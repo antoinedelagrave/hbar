@@ -228,6 +228,14 @@ let fixture = URL(fileURLWithPath: #filePath)
     #expect(error?.summary.contains("timed out") == true)
 }
 
+/// A timeout that is not a number (only HbarCore's callers can pass one) renders with the
+/// default: Int(nan) trapped.
+@Test func nonFiniteTimeoutRenders() throws {
+    var options = CompileOptions()
+    options.timeout = .nan
+    _ = try render(Equation(source: "x"), options: options)
+}
+
 /// An edit makes the running render pointless: stop() kills TeX at once (here a loop that only
 /// the 30 s timeout would end), and a render stopped before it starts never runs TeX.
 @Test func stoppedRenderEndsAtOnce() async throws {
@@ -248,7 +256,8 @@ let fixture = URL(fileURLWithPath: #filePath)
 
 /// A job folder holding `eq.tex` for `source`, under the real temporary path (the sandbox
 /// matches /private/var/..., not /var/...), and a pdflatex process for it as a render starts it.
-private func texJob(_ source: String, timeout: Double) throws -> (dir: URL, process: Process) {
+private func texJob(_ source: String, timeout: Double,
+                    environment: [String: String] = ProcessInfo.processInfo.environment) throws -> (dir: URL, process: Process) {
     let tmp = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
     defer { free(tmp) }
     let dir = URL(fileURLWithPath: String(cString: tmp)).appendingPathComponent("hbar-test-\(UUID().uuidString)")
@@ -256,15 +265,18 @@ private func texJob(_ source: String, timeout: Double) throws -> (dir: URL, proc
     try Equation(source: source).document.write(to: dir.appendingPathComponent("eq.tex"), atomically: true, encoding: .utf8)
     let options = CompileOptions()
     let p = sandboxedProcess(URL(fileURLWithPath: options.texBin).appendingPathComponent("pdflatex"), try options.arguments(),
-                             in: dir, texBin: options.texBin, timeout: timeout)
+                             in: dir, texBin: options.texBin, timeout: timeout, environment: environment)
     return (dir, p)
 }
 
 /// TeX carries its own CPU limit: a looping render whose parent quit or crashed (so no timeout
 /// fires) stops by itself. Before, three such pdflatex were still at full CPU minutes after
 /// their parent had exited. Started here exactly as a render starts it, with nobody watching.
-@Test func texLimitsItself() throws {
-    let (dir, p) = try texJob("\\loop\\iftrue\\repeat", timeout: 1)
+/// Also when Hbar inherits a bash function named ulimit (it would replace the builtin).
+@Test(arguments: [false, true]) func texLimitsItself(ulimitFunction: Bool) throws {
+    var env = ProcessInfo.processInfo.environment
+    if ulimitFunction { env["BASH_FUNC_ulimit%%"] = "() { :; }" }
+    let (dir, p) = try texJob("\\loop\\iftrue\\repeat", timeout: 1, environment: env)
     defer { try? FileManager.default.removeItem(at: dir) }
     try p.run()
     let pid = p.processIdentifier
@@ -277,9 +289,12 @@ private func texJob(_ source: String, timeout: Double) throws -> (dir: URL, proc
 
 /// Started by something that already set a lower CPU limit (`ulimit -t 5` in a shell before
 /// `hbar render`), TeX still runs: raising the limit fails, and TeX keeps the lower one. With
-/// `ulimit ... &&` every render failed ("pdflatex failed (exit 1)").
-@Test func texRunsUnderALowerLimit() throws {
-    let (dir, p) = try texJob("x", timeout: 10)
+/// `ulimit ... &&` every render failed ("pdflatex failed (exit 1)"), and so did an inherited
+/// SHELLOPTS=errexit.
+@Test(arguments: [false, true]) func texRunsUnderALowerLimit(errexit: Bool) throws {
+    var env = ProcessInfo.processInfo.environment
+    if errexit { env["SHELLOPTS"] = "errexit" }
+    let (dir, p) = try texJob("x", timeout: 10, environment: env)
     defer { try? FileManager.default.removeItem(at: dir) }
     let inner = [p.executableURL!.path] + (p.arguments ?? [])
     p.executableURL = URL(fileURLWithPath: "/bin/sh")

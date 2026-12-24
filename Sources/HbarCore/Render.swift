@@ -79,7 +79,10 @@ func compile(_ tex: String, options: CompileOptions, stop: RenderStop? = nil) th
         return (pdf, log)
     }
     let parsed = p.terminationReason == .uncaughtSignal ? nil : errorSummary(log)
-    var summary = p.terminationReason == .uncaughtSignal ? "TeX timed out after \(Int(timeout)) s"
+    // SIGXCPU: the kernel's limit, which may be a lower one Hbar inherited
+    let signalled = p.terminationStatus == SIGXCPU ? "TeX timed out after \(cpuLimit(timeout)) s of CPU time"
+        : "TeX timed out after \(Int(timeout)) s"
+    var summary = p.terminationReason == .uncaughtSignal ? signalled
         : parsed ?? "\(engine) failed (exit \(p.terminationStatus))"
     if ([home] + privateRoots).contains(where: { summary.contains($0 + "/") }) {
         summary += "\nThe sandbox keeps TeX out of your files (/Users, /Volumes), except ~/Library/texmf: put shared .sty and .tex files there"
@@ -108,16 +111,27 @@ private func runSandboxed(_ binary: URL, _ arguments: [String], in dir: URL, tex
     return p
 }
 
+/// The CPU seconds TeX gets: `timeout`, unless Hbar inherited a lower hard limit, which the
+/// `ulimit` in sandboxedProcess cannot raise; TeX then keeps the inherited soft limit.
+func cpuLimit(_ timeout: Double) -> Int {
+    let wanted = Int(timeout.rounded(.up))
+    var r = rlimit()
+    guard getrlimit(RLIMIT_CPU, &r) == 0, r.rlim_max < rlim_t(wanted) else { return wanted }
+    return Int(r.rlim_cur)
+}
+
 /// The TeX process, not started: sandboxed, and limited to `timeout` seconds of CPU by the
 /// kernel (SIGXCPU, inherited by helpers). That limit lives in TeX itself: the timeout in
 /// runSandboxed lives in this process, so a TeX left behind by a quit or a crash mid-render
 /// (a looping preamble) ran on at full CPU after Hbar was gone.
-func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double) -> Process {
+func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin: String, timeout: Double,
+                      environment: [String: String] = ProcessInfo.processInfo.environment) -> Process {
     let home = realPath(FileManager.default.homeDirectoryForCurrentUser.path)
     let p = Process()
     // sh sets the limit and execs sandbox-exec (same pid, so still the group leader); the
     // command comes through "$0" "$@", never through the shell's parser. `;`, not `&&`: under a
-    // lower inherited limit `ulimit` fails, and TeX must still run (that limit then bounds it)
+    // lower inherited hard limit `ulimit` fails, and TeX must still run (under the inherited
+    // soft limit, cpuLimit); a lower soft limit alone is raised to the timeout
     p.executableURL = URL(fileURLWithPath: "/bin/sh")
     // -no-shell-escape (in arguments()) and the sandbox: reopened equations compile someone else's preamble
     p.arguments = ["-c", "ulimit -t \(Int(timeout.rounded(.up))) 2>/dev/null; exec \"$0\" \"$@\"", sandboxExec,
@@ -128,9 +142,10 @@ func sandboxedProcess(_ binary: URL, _ arguments: [String], in dir: URL, texBin:
                    "-D", "FONTS=\(home)/Library/Fonts",
                    binary.path] + arguments
     p.currentDirectoryURL = dir
-    var env = ProcessInfo.processInfo.environment
-    // an exported bash function named ulimit would replace the builtin and skip the limit
-    env = env.filter { !$0.key.hasPrefix("BASH_FUNC_") }
+    var env = environment
+    // an exported bash function named ulimit would replace the builtin and skip the limit;
+    // SHELLOPTS and BASHOPTS set shell options at startup (errexit: a failed ulimit ends sh)
+    env = env.filter { !$0.key.hasPrefix("BASH_FUNC_") && $0.key != "SHELLOPTS" && $0.key != "BASHOPTS" }
     // apps launched from Finder do not inherit the shell's PATH; engines call kpsewhich, xdvipdfmx
     env["PATH"] = texBin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
     env["TMPDIR"] = dir.path // helpers such as mktexpk write their temporary files there
@@ -213,7 +228,8 @@ private final class FontIndex: @unchecked Sendable {
             defer { try? fm.removeItem(at: dir) }
             let p = try runSandboxed(tool, ["--update"], in: dir, texBin: texBin, timeout: 120)
             if p.terminationStatus == 0 { return nil }
-            let what = p.terminationReason == .uncaughtSignal ? "timed out after 120 s" : "failed (exit \(p.terminationStatus))"
+            let what = p.terminationReason != .uncaughtSignal ? "failed (exit \(p.terminationStatus))"
+                : p.terminationStatus == SIGXCPU ? "timed out after \(cpuLimit(120)) s of CPU time" : "timed out after 120 s"
             return TeXError(summary: "lualatex's font index (luaotfload-tool --update) \(what)", log: "")
         } catch {
             return TeXError(summary: "lualatex's font index (luaotfload-tool --update): \(error)", log: "")
