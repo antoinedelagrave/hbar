@@ -6,6 +6,12 @@ cd "$(dirname "$0")"
 # Brew's sandbox makes SwiftPM's folders in ~/Library read-only (a warning each). With no
 # dependencies there is nothing to share: keep them in .build.
 spm="--cache-path .build/swiftpm/cache --config-path .build/swiftpm/config --security-path .build/swiftpm/security --manifest-cache local"
+# Swift Build (swift build's default since Xcode 27) links without SDKROOT, and swiftc gives
+# clang the SDK as --sysroot, from which clang reads no SDK version: the binary then records
+# the deployment target (14.0) as its SDK, and AppKit draws macOS 14's controls, no Liquid
+# Glass. -isysroot makes clang read the real version.
+sdk=$(xcrun --show-sdk-path)
+set -- -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$sdk" "$@"
 # Swift 6.4 on a Command Line Tools Mac links everything with Xcode-only test search paths:
 # five harmless "ld: warning: search path '.../CommandLineTools/Developer/...' not found"
 # (swiftlang/swift-package-manager#10557, fixed in swift-build #1890, not yet released).
@@ -18,6 +24,9 @@ exec 4>&-
 [ "$status" = 0 ] || exit "$status"
 # shellcheck disable=SC2086
 bin=$(swift build --configuration release $spm --show-bin-path "$@")
+want=$(xcrun --show-sdk-version)
+got=$(otool -l "$bin/HbarApp" | sed -n 's/^ *sdk \([0-9.]*\)$/\1/p' | head -n 1)
+[ "${got%%.*}" = "${want%%.*}" ] || { echo "HbarApp records SDK $got, built with $want: no Liquid Glass" >&2; exit 1; }
 version=$(sed -n 's/^public let version = "\(.*\)"$/\1/p' Sources/HbarCore/Version.swift)
 [ -n "$version" ] || { echo "no version in Sources/HbarCore/Version.swift" >&2; exit 1; }
 
