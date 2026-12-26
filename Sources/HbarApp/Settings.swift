@@ -2,6 +2,12 @@ import AppKit
 import HbarCore
 import SwiftUI
 
+/// `activate(ignoringOtherApps:)` without its deprecation warning. With no Dock icon
+/// (.accessory), plain `activate()` from the panel's gear or ⌘, left the settings behind the
+/// active app (macOS 14+ cooperative activation); this call brings them forward (macOS 27).
+@MainActor protocol Activating { func activate(ignoringOtherApps: Bool) }
+extension NSApplication: Activating {}
+
 /// The settings window (HIG Settings > macOS): a toolbar of panes, titled after the visible
 /// pane, the last pane restored, minimise and zoom dimmed. Opened by ⌘,, the App menu and the
 /// panel's gear. Changes apply at once, so there is no Done.
@@ -21,7 +27,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let window = window ?? make()
         self.window = window
         if !window.isVisible { centre(window) }
-        NSApp.activate()
+        (NSApp as Activating).activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 

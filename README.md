@@ -79,7 +79,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 ### Bugs (see ./docs/reports/)
 
 - AI repair must be able to remove `begin{align}`/`end{align}` blocks.
-- Toggle/untoggle multiple times the Dock icon option shuts down the app.
+- ~~Toggle/untoggle multiple times the Dock icon option in settings shuts down the app.~~
 - ~~Settings pane initialization triggers an unwanted animation. Just on the first toggle. It resizes with a clanky animation.~~
 - ~~After quitting the settings pane, the main window must not be animated again.~~
 - ~~Dock icon: add an option to the general settings pane (kept on by default).~~

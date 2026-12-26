@@ -507,14 +507,25 @@ final class Model {
     var showsInDock = UserDefaults.standard.object(forKey: "showsInDock") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(showsInDock, forKey: "showsInDock")
-            // a policy change deactivates the app: the settings window fell behind the
-            // previous app (logged), so it takes the front and the keys back
+            // leaving the Dock deactivates Hbar and the system then hands the front to the
+            // previous app, sometimes after Hbar took it back (logged: 20 ms later), so the
+            // settings fell behind: take it back whenever that happens in the next 0.5 s. Plain
+            // activate() is refused here when toggled fast; the forced one is not (Activating).
             let key = NSApp.keyWindow
             applyDockPolicy()
-            DispatchQueue.main.async {
-                NSApp.activate()
+            guard !showsInDock else { return }
+            let front: @MainActor @Sendable () -> Void = {
+                (NSApp as Activating).activate(ignoringOtherApps: true)
                 key?.makeKeyAndOrderFront(nil)
             }
+            front()
+            let centre = NSWorkspace.shared.notificationCenter
+            let token = centre.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+                guard note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication != .current else { return }
+                MainActor.assumeIsolated { front() }
+            }
+            // a switch to another app the person makes within the 0.5 s is undone too
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { centre.removeObserver(token) }
         }
     }
     func applyDockPolicy() {
