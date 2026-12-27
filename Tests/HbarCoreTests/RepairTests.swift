@@ -75,20 +75,58 @@ import Testing
     #expect(p.map { $0.equation.source.replacing(/\s+/, with: " ") } == [#"a &= \alpha \\ c &= d"#])
 }
 
-/// An undefined command goes to the model first: \inft is a misspelt \infty, which splitting
-/// (\in ft | \in) got wrong. The rule only adds the other reading of a glued command when the
-/// model chose the first one (\beta a, then \beta). Needs Apple Intelligence; pins the
-/// on-device model's greedy answers, so a new system model may change them.
-@Test(.enabled(if: Repair.unavailableReason == nil)) func undefinedCommandsAskTheModelFirst() async throws {
+/// A command from a package the preamble does not load gets its standard equivalent, by rule:
+/// the model, not knowing which commands exist, offered nothing for \bm or \Tr. A command not in
+/// the table is left alone, even when a known name is its prefix.
+@Test func missingPackageCommandsGetTheirStandardEquivalent() async throws {
+    func fixed(_ source: String, _ mode: Mode = .display) async throws -> [String] {
+        let eq = Equation(source: source, mode: mode)
+        let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
+        return try await Repair.propose(for: eq, error: e).filter { !$0.byModel }.map(\.equation.source)
+    }
+    #expect(try await fixed(#"\bm{v} = \bm{u}"#) == [#"\boldsymbol{v} = \boldsymbol{u}"#])
+    #expect(try await fixed(#"\Tr \rho + \R^n"#) == [#"\mathrm{Tr} \rho + \mathbb{R}^n"#]) // two rounds
+    #expect(try await fixed(#"f(x) &\coloneqq 2x"#, .align) == [#"f(x) &\mathrel{:}= 2x"#])
+    #expect(try await fixed(#"See \url{https://example.org} now."#, .text) == [#"See \texttt{https://example.org} now."#])
+    #expect(try await fixed(#"\bra{\phi} A \ket{\psi} \leq \norm{A} \abs{c}"#) == [#"\langle \phi| A |\psi\rangle \leq \|A\| |c|"#])
+    let prefixed = #"\Trx + 1"#
+    #expect(Repair.ruleFix(prefixed, mode: .display, error: try #require(#expect(throws: TeXError.self) { try render(Equation(source: prefixed)) }).summary) == nil)
+}
+
+/// & # _ in text (prose, or \text{} inside math) are characters, not TeX's: escaped by rule. An
+/// underscore between single characters (x_1) reads as math the author forgot to delimit, so
+/// it is left to the model; escapes already there and formulas inside the text are kept.
+@Test func textSpecialsAreEscaped() throws {
+    func ruled(_ source: String, _ mode: Mode) throws -> String? {
+        let e = try #require(#expect(throws: TeXError.self) { try render(Equation(source: source, mode: mode)) })
+        return Repair.ruleFix(source, mode: mode, error: e.summary)
+    }
+    #expect(try ruled(##"Sample #2 \& sample #3 \\ R&D."##, .text) == ##"Sample \#2 \& sample \#3 \\ R\&D."##)
+    #expect(try ruled(#"The file run_02.log holds $x_1$ and $c_{\text{max}}$."#, .text) == #"The file run\_02.log holds $x_1$ and $c_{\text{max}}$."#)
+    #expect(try ruled(#"where x_1 is small"#, .text) == nil)
+    #expect(try ruled(#"n_{\text{max_iter}} = 1"#, .display) == #"n_{\text{max\_iter}} = 1"#)
+    #expect(try ruled(#"a &= b \quad \text{(R & D)} \\ c &= d"#, .align) == #"a &= b \quad \text{(R \& D)} \\ c &= d"#)
+    #expect(try ruled(#"Costs $c_{\text{R&D}}$ grew."#, .text) == #"Costs $c_{\text{R\&D}}$ grew."#)
+}
+
+/// A misspelt command gets the nearest known commands by rule, ahead of the model (which wrote
+/// \vert for \rangel): a swap first, then a missing letter, an extra one, a wrong one, each kind
+/// by frequency. A second candidate only when it is the same kind of typo; a command glued to
+/// a letter (\betaa) reads two ways, \beta a then \beta. No candidate that compiles: the model.
+@Test func misspeltCommandsGetTheNearestKnownOnes() async throws {
     func proposals(_ source: String) async throws -> [Repair.Proposal] {
         let eq = Equation(source: source)
         return try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
     }
-    let infinity = try await proposals(#"\int_0^\inft f(x)\,dx"#)
-    #expect(infinity.map(\.equation.source) == [#"\int_0^\infty f(x)\,dx"#] && infinity.allSatisfy(\.byModel))
-    let glued = try await proposals(#"\alpha + \betaa"#)
-    #expect(glued.map(\.equation.source) == [#"\alpha + \beta a"#, #"\alpha + \beta"#])
-    #expect(glued.map(\.byModel) == [true, false])
+    for (source, expected) in [
+        (#"\langle u, v \rangel"#, [#"\langle u, v \rangle"#]),
+        (#"x \tiems y"#, [#"x \times y"#]),
+        (#"\int_0^\inft f(x)\,dx"#, [#"\int_0^\infty f(x)\,dx"#]), // not \int: an extra letter ranks after a missing one
+        (#"\alpha + \betaa"#, [#"\alpha + \beta a"#, #"\alpha + \beta"#]),
+    ] {
+        let p = try await proposals(source)
+        #expect(p.map(\.equation.source) == expected && p.allSatisfy { !$0.byModel }, "\(source)")
+    }
 }
 
 /// A rule changes what the error names and nothing else: a body starting with a brace group, a

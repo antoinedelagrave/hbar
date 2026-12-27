@@ -16,6 +16,10 @@ import Testing
         ("ruleFix superscript", { _ = Repair.ruleFix($0, mode: .display, error: "! Double superscript.") }),
         ("ruleFix reference", { _ = Repair.ruleFix($0, mode: .display, error: "! Undefined control sequence.\nl.1 \\cref") }),
         ("ruleFix text", { _ = Repair.ruleFix($0, mode: .text, error: "! Missing $ inserted.") }),
+        ("ruleFix substitute", { _ = Repair.ruleFix($0, mode: .display, error: "! Undefined control sequence.\nl.1 \\ket") }),
+        ("ruleFix specials", { _ = Repair.ruleFix($0, mode: .display, error: "! Misplaced alignment tab character &.") }),
+        ("misspellings", { _ = Repair.misspellings($0, error: "! Undefined control sequence.\nl.1 \\betaa") }),
+        ("misspellings name", { _ = Repair.misspellings("x", error: "! Undefined control sequence.\nl.1 " + $0) }),
         ("readings subscript", { _ = Repair.readingCandidates($0, error: "! Double subscript.") }),
         ("readings glued", { _ = Repair.readingCandidates($0, error: "! Undefined control sequence.\nl.1 \\betaa") }),
         ("undefinedCommand", { _ = Repair.undefinedCommand(in: "l.1 " + $0) }),
@@ -41,7 +45,7 @@ import Testing
                   "\\usepackage", "\\usepackage[", "\\usepackage{", "a_", "a^", "x^{", "a_b_", "x^2^", "\\betaa",
                   "l.1 ", "! ", "a.tex:1: ", "LaTeX Warning: Reference `", "OR\n", "```",
                   "0 obj ", "1 0 obj ", "/Type /Page ", "/MediaBox[", "/Contents[", "trailer<<",
-                  "<latexit sha1_base64=\"", "stream\n"]
+                  "<latexit sha1_base64=\"", "stream\n", "\\ket", "\\ket{", "#", "\\text{a_bc "]
     // and a long run, then many matches; x then combining marks is one long Character
     let runs = [("", " "), ("", "1"), ("", "a"), ("x", "\u{301}")]
     let matches = ["\\notag", "\\ref{a}", "\\tag{1}", "\\cite{a}", " x"]
