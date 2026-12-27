@@ -39,7 +39,9 @@ Each line: the class, where it hides, what guards it now.
   absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
   passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
-  by that test, not only by a probe of the one input that found it. Scans with inputs of their
+  by that test, not only by a probe of the one input that found it. An entry with two untrusted
+  inputs (a source and a name TeX quotes from it) also gets an entry growing both at once: each
+  long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
   passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell
@@ -51,6 +53,13 @@ Each line: the class, where it hides, what guards it now.
   ours (TeX takes the last of two flags) needs a probe with the real binary.
 - Code that builds with Xcode only (SwiftUI macros such as `@State` need Xcode's plugin) breaks
   `brew install` on Command Line Tools Macs. Guard: `check.sh`, CI job "app (Xcode 26)".
+- A repair rule that returns a wrong answer which compiles, where the model or nothing was
+  right (a misspelling rule turning `\sgn` into `\sin`, escaping the `&` of a tabular in prose).
+  An eval made of real typos does not see it: it measures what a rule finds, not what it breaks.
+  Guard: `misspellingsLeaveNamesThatAreNotTypos`, `textSpecialsSpareWhatIsNotText`,
+  `undefinedCommandsAskTheModelFirst`. Manual: for a new rule or a new order in `propose`,
+  compare `hbar repair` before and after on near misses (commands of packages not loaded, names
+  of one to three letters, alignments and keys in prose, URLs).
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's

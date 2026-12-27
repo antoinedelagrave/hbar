@@ -20,6 +20,8 @@ import Testing
         ("ruleFix specials", { _ = Repair.ruleFix($0, mode: .display, error: "! Misplaced alignment tab character &.") }),
         ("misspellings", { _ = Repair.misspellings($0, error: "! Undefined control sequence.\nl.1 \\betaa") }),
         ("misspellings name", { _ = Repair.misspellings("x", error: "! Undefined control sequence.\nl.1 " + $0) }),
+        // two untrusted inputs, both long at once: the source and the name TeX quotes from it
+        ("misspellings long name", { _ = Repair.misspellings($0, error: "! Undefined control sequence.\nl.1 \\" + String(repeating: "a", count: $0.count / 2)) }),
         ("readings subscript", { _ = Repair.readingCandidates($0, error: "! Double subscript.") }),
         ("readings glued", { _ = Repair.readingCandidates($0, error: "! Undefined control sequence.\nl.1 \\betaa") }),
         ("undefinedCommand", { _ = Repair.undefinedCommand(in: "l.1 " + $0) }),

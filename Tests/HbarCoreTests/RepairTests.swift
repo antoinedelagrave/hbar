@@ -109,24 +109,79 @@ import Testing
     #expect(try ruled(#"Costs $c_{\text{R&D}}$ grew."#, .text) == #"Costs $c_{\text{R\&D}}$ grew."#)
 }
 
-/// A misspelt command gets the nearest known commands by rule, ahead of the model (which wrote
-/// \vert for \rangel): a swap first, then a missing letter, an extra one, a wrong one, each kind
-/// by frequency. A second candidate only when it is the same kind of typo; a command glued to
-/// a letter (\betaa) reads two ways, \beta a then \beta. No candidate that compiles: the model.
-@Test func misspeltCommandsGetTheNearestKnownOnes() async throws {
+/// A misspelt command's nearest known commands, grouped likeliest first: a swap, then a missing
+/// letter, an extra one, a wrong one, each kind by frequency; a command glued to a letter
+/// (\betaa) reads two ways, \beta a then \beta, unless the command takes an argument
+/// (\mathbbm{1} is \mathbb{1}, not \mathbb m{1}).
+@Test func misspeltCommandsGetTheNearestKnownOnes() {
+    func misspelt(_ source: String, _ name: String) -> [String]? {
+        Repair.misspellings(source, error: "! Undefined control sequence.\nl.1 " + name)?.first
+    }
+    #expect(misspelt(#"\langle u, v \rangel"#, #"\rangel"#) == [#"\langle u, v \rangle"#])
+    #expect(misspelt(#"x \tiems y"#, #"\tiems"#) == [#"x \times y"#])
+    #expect(misspelt(#"\int_0^\inft f(x)\,dx"#, #"\inft"#) == [#"\int_0^\infty f(x)\,dx"#]) // not \int: extra letter ranks after missing
+    #expect(misspelt(#"\alpha + \betaa"#, #"\betaa"#) == [#"\alpha + \beta a"#, #"\alpha + \beta"#])
+    #expect(misspelt(#"\mathbbm{1}"#, #"\mathbbm"#) == [#"\mathbb{1}"#])
+}
+
+/// The model answers an undefined command first; the misspelling rule only when it gives nothing
+/// that compiles: one edit on a short name lands on another command that compiles (\sgn ->
+/// \sin, \RR -> \Re, \dv -> \div), where the model wrote \operatorname{sgn}, \mathbb{R},
+/// \frac{df}{dx}. Needs Apple Intelligence; pins its greedy answers.
+@Test(.enabled(if: Repair.unavailableReason == nil)) func undefinedCommandsAskTheModelFirst() async throws {
     func proposals(_ source: String) async throws -> [Repair.Proposal] {
         let eq = Equation(source: source)
         return try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
     }
-    for (source, expected) in [
-        (#"\langle u, v \rangel"#, [#"\langle u, v \rangle"#]),
-        (#"x \tiems y"#, [#"x \times y"#]),
-        (#"\int_0^\inft f(x)\,dx"#, [#"\int_0^\infty f(x)\,dx"#]), // not \int: an extra letter ranks after a missing one
-        (#"\alpha + \betaa"#, [#"\alpha + \beta a"#, #"\alpha + \beta"#]),
-    ] {
-        let p = try await proposals(source)
-        #expect(p.map(\.equation.source) == expected && p.allSatisfy { !$0.byModel }, "\(source)")
+    let infinity = try await proposals(#"\int_0^\inft f(x)\,dx"#)
+    #expect(infinity.map(\.equation.source) == [#"\int_0^\infty f(x)\,dx"#] && infinity.allSatisfy(\.byModel))
+    let sign = try await proposals(#"\sgn(x)"#)
+    #expect(sign.map(\.equation.source) == [#"\operatorname{sgn}(x)"#] && sign.allSatisfy(\.byModel))
+}
+
+/// Names the misspelling rule leaves alone: a package's command (\ket\psi has no brace for the
+/// substitute, and is no typo of \ker), a name of one or two letters (one edit changes half of
+/// it), one wrong letter in three (\sgn is not \sin). What follows the command is read after
+/// that command, not after a longer one starting with its name (\tilde{y} before \tild,).
+@Test func misspellingsLeaveNamesThatAreNotTypos() {
+    func misspelt(_ source: String, _ name: String) -> [[String]]? {
+        Repair.misspellings(source, error: "! Undefined control sequence.\nl.1 " + name)
     }
+    #expect(misspelt(#"\sgn(x)"#, #"\sgn"#) == nil)
+    #expect(misspelt(#"\RR^n"#, #"\RR"#) == nil)
+    #expect(misspelt(#"\dv{f}{x}"#, #"\dv"#) == nil)
+    #expect(misspelt(#"\e^{i\pi}"#, #"\e"#) == nil)
+    #expect(misspelt(#"\ce{H2O}"#, #"\ce"#) == nil)
+    #expect(misspelt(#"\ket\psi"#, #"\ket"#) == nil)
+    #expect(misspelt(#"x = \tild,"#, #"\tild"#) == nil)
+    #expect(misspelt(#"x = \tilde{y} + \tild,"#, #"\tild"#) == nil)
+}
+
+/// A substitute has one right answer, like an unwrap, so what follows starts after it: a
+/// misspelling in the same source is then repaired too (it was never, either rule alone).
+@Test func substitutesHandOn() async throws {
+    let eq = Equation(source: #"\bm{v} = \alpah"#)
+    let p = try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
+    #expect(p.first?.equation.source == #"\boldsymbol{v} = \alpha"#)
+}
+
+/// & in an alignment written in prose is TeX's; keys and file names keep their _ (with an
+/// optional argument before them); comments and \verb are as written; \url's characters are
+/// escaped in its \texttt; _ after a single letter (a_ij, x_max) reads as math, left alone.
+@Test func textSpecialsSpareWhatIsNotText() throws {
+    #expect(Repair.escapingTextSpecials(#"R&D grew: \begin{align*} a &= b \\ c &= d \end{align*}"#, mode: .text)
+            == #"R\&D grew: \begin{align*} a &= b \\ c &= d \end{align*}"#)
+    #expect(Repair.escapingTextSpecials(#"R&D: \begin{tabular}{cc} a & b \end{tabular}"#, mode: .text)
+            == #"R\&D: \begin{tabular}{cc} a & b \end{tabular}"#)
+    #expect(Repair.escapingTextSpecials(#"See \ref{sec_intro} for R&D."#, mode: .text) == #"See \ref{sec_intro} for R\&D."#)
+    #expect(Repair.escapingTextSpecials(#"\includegraphics[width=2cm]{my_fig} R&D"#, mode: .text)
+            == #"\includegraphics[width=2cm]{my_fig} R\&D"#)
+    #expect(Repair.escapingTextSpecials("R&D % costs in $ here\nand Q&A", mode: .text) == "R\\&D % costs in $ here\nand Q\\&A")
+    #expect(Repair.escapingTextSpecials(#"Type \verb|a&b| for R&D."#, mode: .text) == #"Type \verb|a&b| for R\&D."#)
+    #expect(Repair.escapingTextSpecials(#"where a_ij are the entries and x_max is large"#, mode: .text) == nil)
+    let url = #"See \url{https://ex.org/~me/a_b#c} now."#
+    let e = try #require(#expect(throws: TeXError.self) { try render(Equation(source: url, mode: .text)) })
+    #expect(Repair.ruleFix(url, mode: .text, error: e.summary) == ##"See \texttt{https://ex.org/\textasciitilde{}me/a\_b\#c} now."##)
 }
 
 /// A rule changes what the error names and nothing else: a body starting with a brace group, a
