@@ -6,12 +6,25 @@ Write LaTeX in the menu bar with a custom preamble and efficient font handling. 
 
 ## Install
 
-Needs macOS 14 or later and a TeX distribution ([MacTeX](https://tug.org/mactex/)). With Homebrew:
+### Requirements
+
+- macOS 14 or later.
+- A TeX distribution ([MacTeX](https://tug.org/mactex/)).
+
+> A TeX distribution can easily be installed through Homebrew using the command: `brew install --cask mactex-no-gui`.
+
+### Homebrew
+
+Install the cask with Homebrew:
 ```bash
-brew install --cask mactex-no-gui  # if you have no TeX yet
 brew install --cask antoinedelagrave/tap/hbar
 ```
-Then open Hbar from Spotlight like any .app. Or, build it from source, in a clone of this repository:
+
+and open the app using Spotlight.
+
+### From Source
+
+Or, build it from source, in a clone of this repository:
 ```bash
 ./make-app.sh  # builds .build/Hbar.app and the hbar command in .build/release/
 open .build/Hbar.app
@@ -20,13 +33,13 @@ open .build/Hbar.app
 ## Usage
 
 ### Menu bar app
-- Open it with ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight.
-- Type LaTeX and watch the preview follow, in display, inline, text or align mode, at the size you pick, on a transparent, white or coloured background.
-- Drag the equation into your slides, or copy it with ⇧⌘C.
-- Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations open too.
-- Customize your own preamble, and choose pdflatex, lualatex or xelatex for compiling.
+- Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight.
+- Type LaTeX expressions and watch the preview follow in display, inline, text or align mode on a transparent, white or coloured background.
+- Drag the equation into your slides, or copy and paste it.
+- Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations are compatible.
+- Customize your own preamble, and TeX compilation tool between pdflatex, lualatex or xelatex.
 - Select fonts by name in the settings (⌘,), for both text and math.
-- Repair a source TeX rejects, with Apple Intelligence on this Mac (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
+- Repair a source TeX rejects, with Apple Intelligence's local models (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
 
@@ -72,13 +85,14 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 - Ship prebuilt binaries for quick installation.
+- Include mise.toml for more systematic dev environment.
 - ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
 - ~~Allow for "pinning" the app when opened, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
 - ~~Add check for updates.~~
 
 ### Bugs (see ./docs/reports/)
 
-- AI repair must be able to remove `begin{align}`/`end{align}` blocks.
+- ~~AI repair must be able to remove `begin{align}`/`end{align}` blocks.~~
 - ~~Toggle/untoggle multiple times the Dock icon option in settings shuts down the app.~~
 - ~~Settings pane initialization triggers an unwanted animation. Just on the first toggle. It resizes with a clanky animation.~~
 - ~~After quitting the settings pane, the main window must not be animated again.~~

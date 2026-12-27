@@ -55,6 +55,26 @@ import Testing
     #expect(try await proposals("a_i_j").allSatisfy { !$0.byModel })
 }
 
+/// Unwrapping (pasted delimiters, a pasted environment) has one answer, so the readings and the
+/// model go on from the unwrapped source; a rule that guesses (\tag removal) hands nothing on.
+@Test func unwrapsHandOnGuessesDoNot() async throws {
+    func proposals(_ source: String) async throws -> [Repair.Proposal] {
+        let eq = Equation(source: source)
+        return try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
+    }
+    let unwrapped = try await proposals("$a_i_j$")
+    #expect(unwrapped.map(\.equation.source) == ["a_{i_j}", "a_{ij}"] && unwrapped.allSatisfy { !$0.byModel })
+    #expect(try await proposals(#"\tag{1} a_i_j"#).allSatisfy(\.byModel))
+}
+
+/// The README case: a pasted align* holding a typo. Needs Apple Intelligence; pins the on-device
+/// model's greedy answer.
+@Test(.enabled(if: Repair.unavailableReason == nil)) func pastedEnvironmentWithATypo() async throws {
+    let eq = Equation(source: #"\begin{align*} a &= \alpah \\ c &= d \end{align*}"#, mode: .align)
+    let p = try await Repair.propose(for: eq, error: try #require(#expect(throws: TeXError.self) { try render(eq) }))
+    #expect(p.map { $0.equation.source.replacing(/\s+/, with: " ") } == [#"a &= \alpha \\ c &= d"#])
+}
+
 /// An undefined command goes to the model first: \inft is a misspelt \infty, which splitting
 /// (\in ft | \in) got wrong. The rule only adds the other reading of a glued command when the
 /// model chose the first one (\beta a, then \beta). Needs Apple Intelligence; pins the

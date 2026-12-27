@@ -96,15 +96,20 @@ public enum Repair {
     public static func propose(for eq: Equation, error: TeXError, options: CompileOptions = CompileOptions()) async throws -> [Proposal] {
         // rules, a few rounds: unwrapping an environment can uncover a \tag error
         var current = eq, failure = error
+        // where the readings and the model start: the person's source, or what unwrapping
+        // alone made of it (one right answer), never the output of a rule that guesses
+        var start = (eq: eq, error: error), unwrapsOnly = true
         for _ in 0..<3 {
-            guard let fixed = ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
+            let unwrapped = unwrap(current.source, mode: current.mode, error: failure.summary)
+            guard let fixed = unwrapped ?? ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
             current.source = fixed
             guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
             failure = next
+            unwrapsOnly = unwrapsOnly && unwrapped != nil
+            if unwrapsOnly { start = (current, failure) }
             try Task.checkCancellation()
         }
-        // the rules did not get there: what follows starts again from the person's source and
-        // TeX's first error, never from a rule's half-repair
+        let (eq, error) = start
         let pairs = readingCandidates(eq.source, error: error.summary)
         // a double subscript reads exactly two ways: by rule, both kept
         if error.summary.contains("Double subscript"), let pair = pairs?.first {
@@ -225,8 +230,9 @@ public enum Repair {
         return String(out)
     }
 
-    /// One mechanical fix for the error, or nil when no rule applies.
-    static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {
+    /// Delimiters or a display environment pasted with the formula, removed: the fixes with one
+    /// right answer, which `propose` hands on to the readings and the model. Nil when neither.
+    static func unwrap(_ source: String, mode: Mode, error: String) -> String? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         // delimiters pasted with the formula; not `$a$ + $b$`, two formulas
         if mode != .text {
@@ -248,6 +254,12 @@ public enum Repair {
             }
             return source.replacingCharacters(in: range, with: body)
         }
+        return nil
+    }
+
+    /// One mechanical fix for the error, or nil when no rule applies.
+    static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {
+        if let unwrapped = unwrap(source, mode: mode, error: error) { return unwrapped }
         // numbering: nothing is numbered in a formula on its own
         if error.contains("\\tag") || error.contains("\\label") || error.contains("\\nonumber") || error.contains("\\notag"),
            source.contains(numbering) {
