@@ -107,6 +107,21 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"|x + |y| \right|"#, [#"|x + |y| |"#]),
     // known limit: a closed pair counts too, so the pairing is lost here
     NearMiss(.display, #"|x| + |y \right|"#, [#"|x| + |y |"#]),
+    // "Extra }": the first } that closes nothing, removed (after the model's answer). Escaped
+    // braces and comments are no braces
+    NearMiss(.display, #"\frac{a}{b}} + c"#, [#"\frac{a}{b} + c"#]),
+    NearMiss(.display, #"f\} } + 1"#, [#"f\}  + 1"#]),
+    NearMiss(.display, "a = b % {\n} + c", ["a = b % {\n + c"]),
+    // known limit: a dropped { gives the same message, and the removal changes the formula
+    // (real formulas, 28 Dec: right on 21 of 21 extra braces, wrong on 9 of 9 dropped {)
+    NearMiss(.display, #"x^2+y} = 1"#, [#"x^2+y = 1"#]),
+    // "Extra }, or forgotten \right.": a } inside the pair closes nothing; one closing a { with a
+    // \left open balances, nothing to remove
+    NearMiss(.display, #"\left( a } b \right)"#, [#"\left( a  b \right)"#]),
+    NearMiss(.display, #"\sqrt{\left( x } + y"#),
+    // known limit: in align the } closes the aligned group, and TeX says something else
+    // (Undefined control sequence at \end{aligned})
+    NearMiss(.align, #"a &= b } + c"#),
 ]
 
 @Test(arguments: nearMisses) func repairNearMisses(_ miss: NearMiss) async throws {

@@ -141,11 +141,14 @@ public enum Repair {
             other.source = pair[1]
             if try await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
         }
-        // a stray \right with no guess where its \left went: the removal, after the model's answer
-        if strayRight(error.summary), let only = pairs?.first, only.count == 1, !answer.contains(where: { $0.equation.source == only[0] }) {
-            var removed = eq
-            removed.source = only[0]
-            if try await self.failure(of: removed, options: options) == nil { return answer + [Proposal(equation: removed, byModel: false)] }
+        // a guess syntax does not decide, after the model's answer: for a stray \right with no
+        // guess where its \left went, the removal; for an extra }, the first that closes nothing removed
+        let guess = strayRight(error.summary) ? pairs?.first.flatMap { $0.count == 1 ? $0[0] : nil }
+            : error.summary.contains("Extra }") ? withoutExtraBrace(eq.source) : nil
+        if let guess, !answer.contains(where: { $0.equation.source == guess }) {
+            var guessed = eq
+            guessed.source = guess
+            if try await self.failure(of: guessed, options: options) == nil { return answer + [Proposal(equation: guessed, byModel: false)] }
         }
         return answer
     }
@@ -621,6 +624,28 @@ public enum Repair {
     /// or not (a brace simply left open).
     static func strayRight(_ error: String) -> Bool {
         error.contains(#"Extra \right."#) || error.contains("Missing } inserted")
+    }
+
+    /// For "Extra }": the source without its first } that closes nothing, or nil (a } closing a
+    /// group with a \left open: TeX says "forgotten \right", the braces balance, nil).
+    /// A guess, after the model's answer: a dropped { gives the same message, and there the
+    /// removal changes the formula (x^{2+y} written x^2+y}). On real formulas (28 Dec): right on 21
+    /// of 21 extra braces, wrong on 9 of 9 dropped {. Skips comments and escaped braces.
+    static func withoutExtraBrace(_ source: String) -> String? {
+        let text = source[...]
+        var depth = 0, i = text.startIndex
+        while i < text.endIndex {
+            switch text[i] {
+            case "\\": i = controlSequence(at: i, in: text).upperBound; continue
+            case "%": i = text[i...].firstIndex(where: \.isNewline) ?? text.endIndex; continue
+            case "{": depth += 1
+            case "}" where depth == 0: return String(text[..<i] + text[text.index(after: i)...])
+            case "}": depth -= 1
+            default: break
+            }
+            i = text.index(after: i)
+        }
+        return nil
     }
 
     /// For a stray \right (`strayRight`): the first \right with no \left open in its group, paired, then

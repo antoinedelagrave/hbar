@@ -27,6 +27,7 @@ import Testing
         ("packages", { _ = Repair.packages(in: $0) }),
         ("clean", { _ = Repair.clean($0) }),
         ("pairingStrayRight", { _ = Repair.pairingStrayRight($0 + #"\right)"#) }),
+        ("withoutExtraBrace", { _ = Repair.withoutExtraBrace($0 + "}") }),
         ("inventsNothing", { _ = Repair.inventsNothing($0, from: $0 + "x") }),
         ("nearestCommand preamble", { _ = Repair.nearestCommand(to: #"\expvl"#, preamble: $0) }),
         ("nearestCommand name", { _ = Repair.nearestCommand(to: "\\" + $0, preamble: "") }),
