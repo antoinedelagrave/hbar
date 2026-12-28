@@ -44,6 +44,8 @@ let nearMisses: [NearMiss] = [
     // known: still a wrong first answer; the model's answer is offered after it
     NearMiss(.display, #"\bigtimes_i A_i"#, [#"\bigotimes_i A_i"#]),
     NearMiss(.display, #"\arccot x"#, [#"\arccos x"#]),
+    // a doubled first letter is a typo, not a name of its own
+    NearMiss(.display, #"a \ccdot b"#, [#"a \cdot b"#]),
     NearMiss(.display, #"a \vee b, \ve, c"#),
     NearMiss(.display, #"\alpha + \betaa"#),
     // substitutes: only with their brace argument; one right answer, so what follows starts after it
@@ -100,6 +102,8 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\lVert v \right\|"#, [#"\left\lVert v \right\|"#, #"\lVert v \|"#]),
     // two bars or more before it: which one opens is a guess, the removal only
     NearMiss(.display, #"|x + |y| \right|"#, [#"|x + |y| |"#]),
+    // known limit: a closed pair counts too, so the pairing is lost here
+    NearMiss(.display, #"|x| + |y \right|"#, [#"|x| + |y |"#]),
 ]
 
 @Test(arguments: nearMisses) func repairNearMisses(_ miss: NearMiss) async throws {

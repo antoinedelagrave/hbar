@@ -238,9 +238,10 @@ public enum Repair {
         var free = [#"\left"#, #"\right"#, #"\begin"#, #"\end"#].reduce(into: [String: Int]()) { $0[$1] = .max }
         free[#"\text"#] = answer.matches(of: /\\text\{([^{}]*)\}/).filter { $0.output.1.contains { !$0.isASCII } }.count
         let added = has.reduce(0) { $0 + max(0, $1.value - had[$1.key, default: 0] - free[$1.key, default: 0]) }
-        // a package's command written out (\braket{a}{b}: \langle a \mid b \rangle) pays for three
+        // a command of a package not loaded by default written out (\braket{a}{b}: \langle a \mid
+        // b \rangle) pays for three; \to, \cdot, \rm swapped for another pay for one
         let removed = had.reduce(0) { total, c in
-            total + (packaged.contains(String(c.key.dropFirst())) ? 3 : 1) * max(0, c.value - has[c.key, default: 0])
+            total + (spelledOut.contains(String(c.key.dropFirst())) ? 3 : 1) * max(0, c.value - has[c.key, default: 0])
         }
         let wide = count(source.filter { !$0.isASCII }.map(String.init)), kept = count(answer.filter { !$0.isASCII }.map(String.init))
         return added <= removed + wide.reduce(0) { $0 + max(0, $1.value - kept[$1.key, default: 0]) }
@@ -321,8 +322,10 @@ public enum Repair {
             known.insert(String(m.output.1))
         }
         // defined here: TeX named the macro whose body holds the undefined command. A known name
-        // after one letter is a name of its own (\napprox, \asin, \diff), not a typo of it
-        if known.contains(letters) || known.contains(String(letters.dropFirst())) { return nil }
+        // after one letter is a name of its own (\napprox, \asin, \diff), not a typo of it, unless
+        // that letter is doubled (\ccdot)
+        let first = Array(letters.prefix(2))
+        if known.contains(letters) || first[0] != first[1] && known.contains(String(letters.dropFirst())) { return nil }
         if known.contains(where: { letters.hasPrefix($0) && (1...2).contains(letters.count - $0.count) }) { return nil }
         // candidates of 4 letters or more (\sign is not \sin), not a case change (\Alpha is not \alpha)
         let close = known.filter { $0.count >= 4 && $0.lowercased() != letters.lowercased() && oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
@@ -355,6 +358,8 @@ public enum Repair {
 
     /// Every name some package defines (`Commands`).
     static let packaged = Set(Commands.byPackage.values.joined())
+    /// The names only packages outside the default preamble define.
+    static let spelledOut = packaged.subtracting(["latex", "amsmath", "amssymb"].flatMap { Commands.byPackage[$0] ?? [] })
 
     /// One mechanical fix for the error, or nil when no rule applies.
     static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {

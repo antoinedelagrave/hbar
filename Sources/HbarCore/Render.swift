@@ -327,8 +327,9 @@ func stopRange(inLog log: String, before: String, source: String) -> NSRange? {
         stop = nil // "File ended while scanning use of \frac": no line of the source named
     }
     // an undefined command in a macro argument (\frac{\alpah}{b}): TeX stops after the whole
-    // argument and names the command at the end of the context line before l. ("<argument> \alpah")
-    if let stop, lines[i].contains("Undefined control sequence"), i + 1 < lines.count, !lines[i + 1].hasPrefix("l."),
+    // argument and names the command at the end of the context line before l. ("<argument> \alpah").
+    // Not a preamble macro's body ("\sgn ->\operatornme"): that name is not in the source
+    if let stop, lines[i].contains("Undefined control sequence"), i + 1 < lines.count, lines[i + 1].hasPrefix("<"),
        let name = endingCommand(lines[i + 1]), let at = lastOccurrence(of: name, before: stop, in: source) {
         return NSRange(at, in: source)
     }

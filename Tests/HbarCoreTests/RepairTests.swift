@@ -311,6 +311,10 @@ import Testing
     // a package's command written out (review of c7304f9: refused, the old code repaired them)
     (#"\braket{\phi}{\psi}"#, #"\langle\phi\mid\psi\rangle"#, true),
     (#"\pdv{f}{x}"#, #"\frac{\partial f}{\partial x}"#, true),
+    // a standard command swapped does not pay for invented ones (second review)
+    (#"\nu=\{1, 2,\ldts, N_{\rm b}\}"#, #"\nu=\{1, 2,\langle\text{d} \rangle, N_{\mathrm{b}}\}"#, false),
+    (#"\mathbb{Z \to Y"#, #"\mathbb{Z}^n \subset \mathbb{R}^n \rightarrow Y"#, false),
+    (#"H_{\textimp}} \le 1"#, #"\mathbb{H}_{\text{imp}} \leq 1"#, false),
 ]) func modelAnswersInventNothing(source: String, answer: String, kept: Bool) {
     #expect(Repair.inventsNothing(answer, from: source) == kept)
 }

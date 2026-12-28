@@ -44,8 +44,9 @@ import Testing
         // the tail fits at every place of a blank run, and the unread part is blanks too
         ("stopRange blanks", { _ = stopRange(inLog: "! x\nl.1 ..." + String(repeating: " ", count: 70) + "\n b", before: "", source: "x" + String(repeating: " ", count: $0.count) + "y") }),
         ("stopRange opener", { _ = stopRange(inLog: "! Missing } inserted.", before: "", source: $0) }),
-        // the name at every place, each the start of a longer one
-        ("stopRange undefined", { _ = stopRange(inLog: "! Undefined control sequence.\n<argument> \\a\nl.2 ", before: "", source: $0.filter { !$0.isNewline }) }),
+        // every place the start of the name followed by a letter, so the search goes on each time
+        ("stopRange undefined", { _ = stopRange(inLog: "! Undefined control sequence.\n<argument> \\a\nl.2 ", before: "",
+                                                source: (String(repeating: "\\ab", count: $0.count / 3) + $0).filter { !$0.isNewline }) }),
         ("reader", { _ = LaTeXiT.equation(inPDF: Data(("%PDF-1.4\n" + $0).utf8)) }),
         ("stamp", { _ = try? stamp(Data(minimalPDF($0).utf8), scale: 1, tag: "t") }),
     ]

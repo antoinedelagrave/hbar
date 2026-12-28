@@ -260,6 +260,7 @@ let errorSpots: [ErrorSpot] = [
     ErrorSpot(mode: .text, source: #"\textbf{if \foo then}"#, spot: #"\foo"#),
     // the undefined command is in the body of a macro of the preamble: the macro is marked
     ErrorSpot(preamble: Equation.defaultPreamble + "\\newcommand{\\sgn}{\\operatornme{sgn}}\n", source: #"a + \sgn(x)"#, spot: #"\sgn"#),
+    ErrorSpot(preamble: Equation.defaultPreamble + "\\newcommand{\\sgn}{\\operatornme{sgn}}\n", source: "a % \\operatornme\n + \\sgn(x)", spot: #"\sgn"#),
 ]
 
 /// The error points at the part of the source TeX stopped at, in every mode, through TeX's
