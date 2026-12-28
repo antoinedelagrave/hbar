@@ -106,14 +106,22 @@ public enum Repair {
         // where the readings and the model start: the person's source, or what unwrapping and
         // substitutes alone made of it (one right answer each), never the output of a rule that
         // guesses
-        var start = (eq: eq, error: error), certainOnly = true
+        var start = (eq: eq, error: error), certainOnly = true, typo = false
         for _ in 0..<6 {
             let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
-            guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary,
-                                                 preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")),
-                  fixed != current.source else { break }
+            let rule = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary)
+            let guess = rule == nil ? typoFix(current.source, error: failure.summary,
+                                              preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")) : nil
+            guard let fixed = rule ?? guess, fixed != current.source else { break }
+            typo = typo || guess != nil
             current.source = fixed
-            guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
+            guard let next = try await self.failure(of: current, options: options) else {
+                let ruled = Proposal(equation: current, byModel: false)
+                // a typo is a guess that compiles (\arccot is no typo of \arccos): the model's answer after it
+                guard typo, model else { return [ruled] }
+                let fixed = current.source
+                return try await [ruled] + askModel(start.eq, error: start.error, options: options).filter { $0.equation.source != fixed }
+            }
             failure = next
             certainOnly = certainOnly && certain != nil
             if certainOnly { start = (current, failure) }
@@ -230,7 +238,10 @@ public enum Repair {
         var free = [#"\left"#, #"\right"#, #"\begin"#, #"\end"#].reduce(into: [String: Int]()) { $0[$1] = .max }
         free[#"\text"#] = answer.matches(of: /\\text\{([^{}]*)\}/).filter { $0.output.1.contains { !$0.isASCII } }.count
         let added = has.reduce(0) { $0 + max(0, $1.value - had[$1.key, default: 0] - free[$1.key, default: 0]) }
-        let removed = had.reduce(0) { $0 + max(0, $1.value - has[$1.key, default: 0]) }
+        // a package's command written out (\braket{a}{b}: \langle a \mid b \rangle) pays for three
+        let removed = had.reduce(0) { total, c in
+            total + (packaged.contains(String(c.key.dropFirst())) ? 3 : 1) * max(0, c.value - has[c.key, default: 0])
+        }
         let wide = count(source.filter { !$0.isASCII }.map(String.init)), kept = count(answer.filter { !$0.isASCII }.map(String.init))
         return added <= removed + wide.reduce(0) { $0 + max(0, $1.value - kept[$1.key, default: 0]) }
     }
@@ -296,19 +307,25 @@ public enum Repair {
     /// wrong) among the loaded packages' names (`Commands`) and the preamble's definitions, the
     /// most used (`Commands.usage`). Nil under 4 letters (\sgn is no typo of \sin, \RR none of
     /// \Re), for a known name plus one or two letters (glued, \betaa: the readings' case), and on
-    /// a tie. Before the model: on 18 real typos the model fixed 5, this rule 17 (27 Dec).
+    /// a tie. Names of packages it does not list still get rewritten (\bigtimes -> \bigotimes):
+    /// `propose` puts the model's answer after this one. On 18 real typos the model fixed 5, this
+    /// rule 17 (27 Dec).
     static func nearestCommand(to name: String, preamble: String) -> String? {
         let letters = String(name.dropFirst())
         // a name some package defines is no typo, the package is not loaded: \href is not \ref
-        guard letters.count >= 4, !Commands.byPackage.values.contains(where: { $0.contains(letters) }) else { return nil }
+        guard letters.count >= 4, !packaged.contains(letters) else { return nil }
         var known = Set(Commands.byPackage["latex"] ?? [])
         for package in packages(in: preamble) { known.formUnion(Commands.byPackage[package] ?? []) }
         // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
         for m in preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/) {
             known.insert(String(m.output.1))
         }
+        // defined here: TeX named the macro whose body holds the undefined command. A known name
+        // after one letter is a name of its own (\napprox, \asin, \diff), not a typo of it
+        if known.contains(letters) || known.contains(String(letters.dropFirst())) { return nil }
         if known.contains(where: { letters.hasPrefix($0) && (1...2).contains(letters.count - $0.count) }) { return nil }
-        let close = known.filter { oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
+        // candidates of 4 letters or more (\sign is not \sin), not a case change (\Alpha is not \alpha)
+        let close = known.filter { $0.count >= 4 && $0.lowercased() != letters.lowercased() && oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
         guard let best = close.first, close.count == 1 || Commands.usage[best, default: 0] > Commands.usage[close[1], default: 0] else { return nil }
         return "\\" + best
     }
@@ -327,8 +344,20 @@ public enum Repair {
             || i + 1 < a.count && a[i] == b[i + 1] && a[i + 1] == b[i] && a[(i + 2)...] == b[(i + 2)...]
     }
 
+    /// A misspelt command replaced by the nearest known one (`nearestCommand`), or nil. A guess:
+    /// `propose` offers the model's answer after it.
+    static func typoFix(_ source: String, error: String, preamble: String) -> String? {
+        guard error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
+              let meant = nearestCommand(to: name, preamble: preamble) else { return nil }
+        let fixed = source.replacing(try! Regex(NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z])"), with: meant)
+        return fixed != source ? fixed : nil
+    }
+
+    /// Every name some package defines (`Commands`).
+    static let packaged = Set(Commands.byPackage.values.joined())
+
     /// One mechanical fix for the error, or nil when no rule applies.
-    static func ruleFix(_ source: String, mode: Mode, error: String, preamble: String = "") -> String? {
+    static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {
         if let unwrapped = unwrap(source, mode: mode, error: error) { return unwrapped }
         // numbering: nothing is numbered in a formula on its own
         if error.contains("\\tag") || error.contains("\\label") || error.contains("\\nonumber") || error.contains("\\notag"),
@@ -349,12 +378,6 @@ public enum Repair {
         }
         // a command from a package that is not loaded: its standard equivalent
         if let fixed = substitute(source, error: error) { return fixed }
-        // a misspelt command: the nearest known one
-        if error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
-           let meant = nearestCommand(to: name, preamble: preamble) {
-            let fixed = source.replacing(try! Regex(NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z])"), with: meant)
-            return fixed != source ? fixed : nil
-        }
         // & # _ in text are characters, not TeX's
         if error.contains("Misplaced alignment tab character &") || error.contains("macro parameter character #")
             || error.contains("Missing $ inserted"), let fixed = escapingTextSpecials(source, mode: mode) {
@@ -611,14 +634,18 @@ public enum Repair {
     static func pairingStrayRight(_ source: String) -> [String]? {
         let text = source[...]
         let openerOf: [Substring: Substring] = [")": "(", "]": "[", #"\}"#: #"\{"#, #"\rangle"#: #"\langle"#, "|": "|", #"\|"#: #"\|"#,
-                                                #"\rvert"#: #"\lvert"#, #"\rVert"#: #"\lVert"#, #"\rfloor"#: #"\lfloor"#, #"\rceil"#: #"\lceil"#, ".": "."]
+                                                #"\rfloor"#: #"\lfloor"#, #"\rceil"#: #"\lceil"#, ".": "."]
+        // a delimiter spelt by name is that delimiter (\lvert x \right| pairs with \lvert)
+        let alias: [Substring: Substring] = [#"\lvert"#: "|", #"\rvert"#: "|", #"\vert"#: "|", #"\lVert"#: #"\|"#, #"\rVert"#: #"\|"#,
+                                             #"\Vert"#: #"\|"#, #"\lbrace"#: #"\{"#, #"\rbrace"#: #"\}"#, #"\lbrack"#: "[", #"\rbrack"#: "]"]
         let plainOpeners = Set(openerOf.values).subtracting(["|", #"\|"#, "."])
         struct Open { let opener: Substring, at: String.Index, size: Range<String.Index>? }
-        struct Group { let start: String.Index; var lefts = 0; var open: [Open] = []; var related = false }
+        struct Group { let start: String.Index; var lefts = 0; var open: [Open] = []; var related = false; var bars: [Substring: Int] = [:] }
         var groups = [Group(start: text.startIndex)]
         func token(at i: String.Index) -> Range<String.Index> {
             text[i] == "\\" ? controlSequence(at: i, in: text) : i..<text.index(after: i)
         }
+        func kind(_ r: Range<String.Index>) -> Substring { alias[text[r]] ?? text[r] }
         func skipSpaces(_ i: String.Index) -> String.Index { text[i...].firstIndex { $0 != " " } ?? text.endIndex }
         var i = text.startIndex
         while i < text.endIndex {
@@ -631,10 +658,10 @@ public enum Repair {
             var t = token(at: i)
             var size: Range<String.Index>?
             if text[t].wholeMatch(of: /\\[bB]igg?[lmr]?/) != nil, case let d = skipSpaces(t.upperBound), d < text.endIndex,
-               case let next = token(at: d), openerOf[text[next]] != nil || plainOpeners.contains(text[next]) {
+               case let next = token(at: d), openerOf[kind(next)] != nil || plainOpeners.contains(kind(next)) {
                 (size, t) = (t, next) // a sized delimiter: the size command goes with it
             }
-            let word = text[t]
+            let word = kind(t)
             if word == #"\left"# || word == #"\right"#, case let d = skipSpaces(t.upperBound), d < text.endIndex {
                 let delimiter = token(at: d)
                 if word == #"\left"# {
@@ -642,10 +669,13 @@ public enum Repair {
                 } else if groups[groups.count - 1].lefts > 0 {
                     groups[groups.count - 1].lefts -= 1
                 } else {
-                    guard let opener = openerOf[text[delimiter]] else { return nil }
+                    guard let opener = openerOf[kind(delimiter)] else { return nil }
                     let group = groups[groups.count - 1]
                     var paired = source
-                    if let o = group.open.last(where: { $0.opener == opener }) {
+                    // two bars or more before it: which one opens is a guess (|x + |y| \right|)
+                    if group.bars[opener, default: 0] > 1 {
+                        // the removal alone
+                    } else if let o = group.open.last(where: { $0.opener == opener }) {
                         if let size = o.size { paired.replaceSubrange(size, with: #"\left"#) } else { paired.insert(contentsOf: #"\left"#, at: o.at) }
                     } else if !group.related {
                         paired.insert(contentsOf: #"\left"# + opener + " ", at: group.start)
@@ -663,6 +693,7 @@ public enum Repair {
             let top = groups.count - 1
             if Self.relations.contains(word) { groups[top].related = true }
             if word == "|" || word == #"\|"# {
+                groups[top].bars[word, default: 0] += 1
                 if groups[top].open.last?.opener == word { groups[top].open.removeLast() } else { groups[top].open.append(Open(opener: word, at: t.lowerBound, size: size)) }
             } else if plainOpeners.contains(word) {
                 groups[top].open.append(Open(opener: word, at: t.lowerBound, size: size))
@@ -727,7 +758,7 @@ public enum Repair {
             // the context may be cut on the left ("...review}$\displaystyle x")
             if near.hasPrefix("\\begin{preview}") || near.hasPrefix("..."),
                // cut between } and $, the $ is all that is left of the template's end
-               let end = near.firstRange(of: "}$") ?? near.firstRange(of: "$\\displaystyle").map({ $0.lowerBound..<near.index(after: $0.lowerBound) }) {
+               let end = near.firstRange(of: "}$") ?? (near.hasPrefix("...$\\displaystyle") ? near.range(of: "...$") : nil) {
                 near = String(near[end.upperBound...]).replacing(/^\\displaystyle ?/, with: "")
             } else if near.hasPrefix("\\begin{preview}") { // text mode: no $ after it
                 near = String(near.dropFirst("\\begin{preview}".count))

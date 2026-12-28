@@ -41,7 +41,8 @@ Each line: the class, where it hides, what guards it now.
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
   by that test, not only by a probe of the one input that found it. Each new branch of a scanner
   (a `\verb` skip, a comment skip) gets a piece that reaches it: a test whose inputs never enter
-  the branch passes whatever the branch costs. An entry with two untrusted
+  the branch passes whatever the branch costs, and so does one whose match test never succeeds
+  at every place (a blank tail over a run of blanks). An entry with two untrusted
   inputs (a source and a name TeX quotes from it) also gets an entry growing both at once: each
   long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
@@ -65,7 +66,11 @@ Each line: the class, where it hides, what guards it now.
   `textSpecialsSpareWhatIsNotText`, `urlArgumentsCompileInTexttt`, `substitutesHandOn`, and
   `undefinedCommandsAskTheModel`, which runs only where Apple Intelligence does (not in CI). A
   new rule or a new order in `propose` adds its near misses there first (commands of packages
-  not loaded, names of one to three letters, alignments and keys in prose, URLs).
+  not loaded, names of one to three letters, alignments and keys in prose, URLs). A guard on the
+  model's answers counts its cost too: a right answer it refuses is a repair lost.
+- The error mark on the wrong token: TeX's `l.` line stops after the whole argument of a macro
+  (`\frac{\alpah}{b}` stops at `}`), and an unclosed group is noticed where TeX gives up. Guard:
+  `errorsPointIntoTheSource` (RoundTripTests.swift), with cases inside macro arguments.
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's

@@ -34,6 +34,16 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\pha + 1"#),
     NearMiss(.display, #"p \impliess q"#),
     NearMiss(.display, #"\bigcip_i A_i"#),
+    // real names of packages not loaded (review of c7304f9): a negation or a prefix letter makes
+    // a name of its own, a candidate under 4 letters, a letter's case
+    NearMiss(.display, #"a \nequiv b"#),
+    NearMiss(.display, #"A \nsubset B"#),
+    NearMiss(.display, #"\diff x"#),
+    NearMiss(.display, #"\sign(x)"#),
+    NearMiss(.display, #"\Alpha + 1"#),
+    // known: still a wrong first answer; the model's answer is offered after it
+    NearMiss(.display, #"\bigtimes_i A_i"#, [#"\bigotimes_i A_i"#]),
+    NearMiss(.display, #"\arccot x"#, [#"\arccos x"#]),
     NearMiss(.display, #"a \vee b, \ve, c"#),
     NearMiss(.display, #"\alpha + \betaa"#),
     // substitutes: only with their brace argument; one right answer, so what follows starts after it
@@ -82,6 +92,14 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\sqrt{x = y \right)}"#, [#"\sqrt{x = y )}"#]),
     NearMiss(.display, #"\sum_{n=1}^{N} c_n \right)"#, [#"\left( \sum_{n=1}^{N} c_n \right)"#, #"\sum_{n=1}^{N} c_n )"#]),
     NearMiss(.display, #"a = \frac{b}{c \right)}"#, [#"a = \frac{b}{\left( c \right)}"#, #"a = \frac{b}{c )}"#]),
+    // an opener spelt by name is that opener: \left goes before it, no second one at the start
+    NearMiss(.display, #"\lvert x \right|"#, [#"\left\lvert x \right|"#, #"\lvert x |"#]),
+    NearMiss(.display, #"\vert x \right|"#, [#"\left\vert x \right|"#, #"\vert x |"#]),
+    NearMiss(.display, #"\lbrack 0, 1 \right]"#, [#"\left\lbrack 0, 1 \right]"#, #"\lbrack 0, 1 ]"#]),
+    NearMiss(.display, #"\lbrace a, b \right\}"#, [#"\left\lbrace a, b \right\}"#, #"\lbrace a, b \}"#]),
+    NearMiss(.display, #"\lVert v \right\|"#, [#"\left\lVert v \right\|"#, #"\lVert v \|"#]),
+    // two bars or more before it: which one opens is a guess, the removal only
+    NearMiss(.display, #"|x + |y| \right|"#, [#"|x + |y| |"#]),
 ]
 
 @Test(arguments: nearMisses) func repairNearMisses(_ miss: NearMiss) async throws {

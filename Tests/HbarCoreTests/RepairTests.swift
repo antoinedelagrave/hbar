@@ -14,6 +14,8 @@ import Testing
     #expect(Repair.clean("! Double superscript.\nl.7 ...review}$\\displaystyle x_i^2^") == "! Double superscript.\nnear: x_i^2^")
     // cut between } and $: the template did reach the model
     #expect(Repair.clean("! Extra \\right.\nl.7 ...$\\displaystyle \\alpha + \\beta \\right)") == "! Extra \\right.\nnear: \\alpha + \\beta \\right)")
+    // a $\displaystyle the person wrote (text mode) is not the template's
+    #expect(Repair.clean("! X\nl.7 ...ay the words here and $\\displaystyle x \\foo").contains("words here"))
     #expect(Repair.clean("! Missing $ inserted.\nl.8 $\\end{preview}") == "! Missing $ inserted.\nat the end of the formula")
     #expect(Repair.clean("! LaTeX Error: \\begin{cases} on input line 7 ended by \\end{case}.") == "! LaTeX Error: \\begin{cases} ended by \\end{case}.")
     #expect(Repair.answer(from: "```latex\nAnswer: $$E = mc^2$$\n```") == "E = mc^2")
@@ -111,9 +113,10 @@ import Testing
     #expect(try ruled(#"Costs $c_{\text{R&D}}$ grew."#, .text) == #"Costs $c_{\text{R\&D}}$ grew."#)
 }
 
-/// The model answers an undefined command; no rule guesses a misspelling, since one edit turns
-/// names that are no typo into commands that compile (\sgn -> \sin, where the model wrote
-/// \operatorname{sgn}). Needs Apple Intelligence; pins its greedy answers.
+/// The model answers an undefined command. The typo rule guesses (one edit turns names that are
+/// no typo into commands that compile, \sgn -> \sin where the model wrote \operatorname{sgn}), so
+/// the model is asked after it too and its answer offered second. Needs Apple Intelligence; pins
+/// its greedy answers.
 @Test(.enabled(if: Repair.unavailableReason == nil)) func undefinedCommandsAskTheModel() async throws {
     func proposals(_ source: String) async throws -> [Repair.Proposal] {
         let eq = Equation(source: source)
@@ -123,6 +126,9 @@ import Testing
     #expect(infinity.map(\.equation.source) == [#"\int_0^\infty f(x)\,dx"#] && infinity.allSatisfy(\.byModel))
     let sign = try await proposals(#"\sgn(x)"#)
     #expect(sign.map(\.equation.source) == [#"\operatorname{sgn}(x)"#] && sign.allSatisfy(\.byModel))
+    let typo = try await proposals(#"\mega t"#)
+    #expect(typo.first?.equation.source == #"\omega t"# && typo.first?.byModel == false)
+    #expect(typo.count == 2 && typo.last?.byModel == true, "\(typo.map(\.equation.source))")
 }
 
 /// A substitute has one right answer, like an unwrap, so what follows starts after it: a
@@ -302,6 +308,9 @@ import Testing
     (#"\begin{aligned} a &= b \\ c &= d"#, #"\begin{aligned} a &= b \\ c &= d \end{aligned}"#, true),
     ("x où y", #"x \text{où} y"#, true),
     (#"\frac{1}{2"#, #"\frac{1}{2}"#, true),
+    // a package's command written out (review of c7304f9: refused, the old code repaired them)
+    (#"\braket{\phi}{\psi}"#, #"\langle\phi\mid\psi\rangle"#, true),
+    (#"\pdv{f}{x}"#, #"\frac{\partial f}{\partial x}"#, true),
 ]) func modelAnswersInventNothing(source: String, answer: String, kept: Bool) {
     #expect(Repair.inventsNothing(answer, from: source) == kept)
 }
@@ -322,4 +331,6 @@ import Testing
     let defined = "\\newcommand{\\Hamil}{\\mathcal{H}}\n\\DeclareMathOperator{\\sign}{sgn}\n\\def\\kB{k_B}"
     #expect(Repair.nearestCommand(to: #"\Hamli"#, preamble: defined) == #"\Hamil"#)
     #expect(Repair.nearestCommand(to: #"\sigb"#, preamble: defined) == #"\sign"#)
+    // TeX names the macro whose body holds the undefined command: the macro is no typo
+    #expect(Repair.nearestCommand(to: #"\sign"#, preamble: "\\newcommand{\\sign}{\\operatornme{sign}}") == nil)
 }

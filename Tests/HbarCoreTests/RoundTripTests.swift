@@ -254,6 +254,12 @@ let errorSpots: [ErrorSpot] = [
     // a \right with no \left closes the brace group it is in ("Missing } inserted"): it is the mistake
     ErrorSpot(source: #"\frac{a}{b \right] c}"#, spot: #"\right]"#),
     ErrorSpot(source: #"\sqrt{x \right) + y} + z"#, spot: #"\right)"#),
+    // an undefined command in a macro argument: TeX stops after the whole argument
+    ErrorSpot(source: #"\frac{\alpah}{a + b + c}"#, spot: #"\alpah"#),
+    ErrorSpot(source: #"\hat{\alpah} + \alpah"#, spot: #"\alpah"#),
+    ErrorSpot(mode: .text, source: #"\textbf{if \foo then}"#, spot: #"\foo"#),
+    // the undefined command is in the body of a macro of the preamble: the macro is marked
+    ErrorSpot(preamble: Equation.defaultPreamble + "\\newcommand{\\sgn}{\\operatornme{sgn}}\n", source: #"a + \sgn(x)"#, spot: #"\sgn"#),
 ]
 
 /// The error points at the part of the source TeX stopped at, in every mode, through TeX's

@@ -326,6 +326,12 @@ func stopRange(inLog log: String, before: String, source: String) -> NSRange? {
     } else {
         stop = nil // "File ended while scanning use of \frac": no line of the source named
     }
+    // an undefined command in a macro argument (\frac{\alpah}{b}): TeX stops after the whole
+    // argument and names the command at the end of the context line before l. ("<argument> \alpah")
+    if let stop, lines[i].contains("Undefined control sequence"), i + 1 < lines.count, !lines[i + 1].hasPrefix("l."),
+       let name = endingCommand(lines[i + 1]), let at = lastOccurrence(of: name, before: stop, in: source) {
+        return NSRange(at, in: source)
+    }
     if let kind = Opener(message: lines[i]) {
         let scan = unclosed(kind, in: source[..<(stop ?? source.endIndex)])
         // a \right with no \left in a brace group makes TeX close the group there: the \right
@@ -343,6 +349,25 @@ func stopRange(inLog log: String, before: String, source: String) -> NSRange? {
 
 /// TeX ends a line at \n, \r or \r\n (one Character in Swift).
 private func isBreak(_ c: Character) -> Bool { c == "\n" || c == "\r" || c == "\r\n" }
+
+/// The `\name` a context line ends with, nil if none (or longer than TeX prints).
+private func endingCommand(_ line: String) -> String? {
+    guard line.count <= 200 else { return nil }
+    let s = line.trimmingCharacters(in: .whitespaces)
+    let letters = s.reversed().prefix { $0.isASCII && $0.isLetter }.count
+    guard letters > 0, s.dropLast(letters).last == "\\" else { return nil }
+    return "\\" + s.suffix(letters)
+}
+
+/// The last `name` (a `\name`) that ends before `stop` and is not the start of a longer name.
+private func lastOccurrence(of name: String, before stop: String.Index, in source: String) -> Range<String.Index>? {
+    var end = stop
+    while let r = source.range(of: name, options: [.backwards, .literal], range: source.startIndex..<end) {
+        if r.upperBound == source.endIndex || !(source[r.upperBound].isASCII && source[r.upperBound].isLetter) { return r }
+        end = r.lowerBound
+    }
+    return nil
+}
 
 /// The index in `source` TeX's context line (`l.<n> read`, then `next`: what it had not) stops
 /// at; nil when the line is outside the source or does not match it.
@@ -371,10 +396,13 @@ private func stopIndex(context: String, next bottom: String, before: String, sou
         let next = Array(rest.reversed().drop { $0 == "\u{FFFD}" }.reversed())
         // the document line goes on after the source's last line ("%")
         let full = line + (k + 1 == starts.count ? Array("%") : [])
+        // the first non-blank at or after each place, once: dropping blanks per place was quadratic
+        var blank = [Int](repeating: full.count, count: full.count + 1)
+        for x in full.indices.reversed() { blank[x] = full[x] == " " ? blank[x + 1] : x }
+        let wanted = next.drop { $0 == " " }
         guard !tail.isEmpty, tail.count <= line.count,
               let e = (tail.count...line.count).first(where: { e in
-                  line[(e - tail.count)..<e].elementsEqual(tail)
-                      && full[e...].drop { $0 == " " }.starts(with: next.drop { $0 == " " })
+                  line[(e - tail.count)..<e].elementsEqual(tail) && full[blank[e]...].starts(with: wanted)
               })
         else { return nil }
         read = e
