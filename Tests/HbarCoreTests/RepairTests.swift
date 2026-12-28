@@ -332,6 +332,12 @@ import Testing
     // a command of a package that is not loaded is no typo
     #expect(Repair.nearestCommand(to: #"\href"#, preamble: Equation.defaultPreamble) == nil)
     #expect(Repair.nearestCommand(to: #"\textcolor"#, preamble: Equation.defaultPreamble) == nil)
+    // unicode-math's names are no typos, never what a typo meant (a math font loads it):
+    // \Lbrack is no \rbrack, \sqiint no \sqint
+    let unicodeMath = Equation.defaultPreamble + "\n\\usepackage{unicode-math}"
+    #expect(Repair.nearestCommand(to: #"\Lbrack"#, preamble: unicodeMath) == nil)
+    #expect(Repair.nearestCommand(to: #"\sqiint"#, preamble: unicodeMath) == nil)
+    #expect(Repair.nearestCommand(to: #"\Simga"#, preamble: unicodeMath) == #"\Sigma"#)
     let defined = "\\newcommand{\\Hamil}{\\mathcal{H}}\n\\DeclareMathOperator{\\sign}{sgn}\n\\def\\kB{k_B}"
     #expect(Repair.nearestCommand(to: #"\Hamli"#, preamble: defined) == #"\Hamil"#)
     #expect(Repair.nearestCommand(to: #"\sigb"#, preamble: defined) == #"\sign"#)

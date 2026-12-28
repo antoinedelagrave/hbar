@@ -303,14 +303,16 @@ public enum Repair {
     /// wrong) among the loaded packages' names (`Commands`) and the preamble's definitions, the
     /// most used (`Commands.usage`). Nil under 4 letters (\sgn is no typo of \sin, \RR none of
     /// \Re), for a known name plus one or two letters (glued, \betaa: the readings' case), and on
-    /// a tie. Names of packages it does not list still get rewritten (\bigtimes -> \bigotimes).
+    /// a tie. Names of packages it does not list still get rewritten (\arccot -> \arccos).
     /// On 18 real typos the model fixed 5, this rule 17 (27 Dec).
     static func nearestCommand(to name: String, preamble: String) -> String? {
         let letters = String(name.dropFirst())
         // a name some package defines is no typo, the package is not loaded: \href is not \ref
         guard letters.count >= 4, !packaged.contains(letters) else { return nil }
         var known = Set(Commands.byPackage["latex"] ?? [])
-        for package in packages(in: preamble) { known.formUnion(Commands.byPackage[package] ?? []) }
+        // unicode-math's names only say what is no typo (above): as targets they renamed real
+        // names of other packages (\Lbrack -> \rbrack) once a math font loads it
+        for package in packages(in: preamble) where package != "unicode-math" { known.formUnion(Commands.byPackage[package] ?? []) }
         // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
         for m in preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/) {
             known.insert(String(m.output.1))
@@ -636,7 +638,11 @@ public enum Repair {
         var depth = 0, i = text.startIndex
         while i < text.endIndex {
             switch text[i] {
-            case "\\": i = controlSequence(at: i, in: text).upperBound; continue
+            case "\\":
+                let name = controlSequence(at: i, in: text)
+                // \bgroup and \egroup are braces to TeX
+                if text[name] == #"\bgroup"# { depth += 1 } else if text[name] == #"\egroup"#, depth > 0 { depth -= 1 }
+                i = name.upperBound; continue
             case "%": i = text[i...].firstIndex(where: \.isNewline) ?? text.endIndex; continue
             case "{": depth += 1
             case "}" where depth == 0: return String(text[..<i] + text[text.index(after: i)...])

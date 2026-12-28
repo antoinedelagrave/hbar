@@ -112,6 +112,9 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\frac{a}{b}} + c"#, [#"\frac{a}{b} + c"#]),
     NearMiss(.display, #"f\} } + 1"#, [#"f\}  + 1"#]),
     NearMiss(.display, "a = b % {\n} + c", ["a = b % {\n + c"]),
+    // \bgroup opens like {: the } that closes nothing is the last one
+    NearMiss(.display, #"\bgroup a+b }^2 }"#, [#"\bgroup a+b }^2 "#]),
+    NearMiss(.display, #"\bgroup a \egroup } + b"#, [#"\bgroup a \egroup  + b"#]),
     // known limit: a dropped { gives the same message, and the removal changes the formula
     // (real formulas, 28 Dec: right on 21 of 21 extra braces, wrong on 9 of 9 dropped {)
     NearMiss(.display, #"x^2+y} = 1"#, [#"x^2+y = 1"#]),
