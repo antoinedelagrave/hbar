@@ -113,10 +113,9 @@ import Testing
     #expect(try ruled(#"Costs $c_{\text{R&D}}$ grew."#, .text) == #"Costs $c_{\text{R\&D}}$ grew."#)
 }
 
-/// The model answers an undefined command. The typo rule guesses (one edit turns names that are
-/// no typo into commands that compile, \sgn -> \sin where the model wrote \operatorname{sgn}), so
-/// the model is asked after it too and its answer offered second. Needs Apple Intelligence; pins
-/// its greedy answers.
+/// The model answers an undefined command the typo rule leaves (\sgn: under 4 letters). After a
+/// typo the rule answers alone: asked too, the model added 10 answers on 26 real typos, 8 wrong
+/// (\mega t -> \mathbb{M} t). Needs Apple Intelligence; pins its greedy answers.
 @Test(.enabled(if: Repair.unavailableReason == nil)) func undefinedCommandsAskTheModel() async throws {
     func proposals(_ source: String) async throws -> [Repair.Proposal] {
         let eq = Equation(source: source)
@@ -127,8 +126,7 @@ import Testing
     let sign = try await proposals(#"\sgn(x)"#)
     #expect(sign.map(\.equation.source) == [#"\operatorname{sgn}(x)"#] && sign.allSatisfy(\.byModel))
     let typo = try await proposals(#"\mega t"#)
-    #expect(typo.first?.equation.source == #"\omega t"# && typo.first?.byModel == false)
-    #expect(typo.count == 2 && typo.last?.byModel == true, "\(typo.map(\.equation.source))")
+    #expect(typo.map(\.equation.source) == [#"\omega t"#] && typo.allSatisfy { !$0.byModel })
 }
 
 /// A substitute has one right answer, like an unwrap, so what follows starts after it: a
@@ -315,6 +313,8 @@ import Testing
     (#"\nu=\{1, 2,\ldts, N_{\rm b}\}"#, #"\nu=\{1, 2,\langle\text{d} \rangle, N_{\mathrm{b}}\}"#, false),
     (#"\mathbb{Z \to Y"#, #"\mathbb{Z}^n \subset \mathbb{R}^n \rightarrow Y"#, false),
     (#"H_{\textimp}} \le 1"#, #"\mathbb{H}_{\text{imp}} \leq 1"#, false),
+    // nor an amssymb name that only unicode-math's table lists
+    (#"\mathbb{Z \approxeq Y"#, #"\mathbb{Z}^n \subset \mathbb{R}^n \simeq Y"#, false),
 ]) func modelAnswersInventNothing(source: String, answer: String, kept: Bool) {
     #expect(Repair.inventsNothing(answer, from: source) == kept)
 }

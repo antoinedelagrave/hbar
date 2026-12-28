@@ -106,22 +106,14 @@ public enum Repair {
         // where the readings and the model start: the person's source, or what unwrapping and
         // substitutes alone made of it (one right answer each), never the output of a rule that
         // guesses
-        var start = (eq: eq, error: error), certainOnly = true, typo = false
+        var start = (eq: eq, error: error), certainOnly = true
         for _ in 0..<6 {
             let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
-            let rule = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary)
-            let guess = rule == nil ? typoFix(current.source, error: failure.summary,
-                                              preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")) : nil
-            guard let fixed = rule ?? guess, fixed != current.source else { break }
-            typo = typo || guess != nil
+            guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary)
+                    ?? typoFix(current.source, error: failure.summary, preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")),
+                  fixed != current.source else { break }
             current.source = fixed
-            guard let next = try await self.failure(of: current, options: options) else {
-                let ruled = Proposal(equation: current, byModel: false)
-                // a typo is a guess that compiles (\arccot is no typo of \arccos): the model's answer after it
-                guard typo, model else { return [ruled] }
-                let fixed = current.source
-                return try await [ruled] + askModel(start.eq, error: start.error, options: options).filter { $0.equation.source != fixed }
-            }
+            guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
             failure = next
             certainOnly = certainOnly && certain != nil
             if certainOnly { start = (current, failure) }
@@ -308,9 +300,8 @@ public enum Repair {
     /// wrong) among the loaded packages' names (`Commands`) and the preamble's definitions, the
     /// most used (`Commands.usage`). Nil under 4 letters (\sgn is no typo of \sin, \RR none of
     /// \Re), for a known name plus one or two letters (glued, \betaa: the readings' case), and on
-    /// a tie. Names of packages it does not list still get rewritten (\bigtimes -> \bigotimes):
-    /// `propose` puts the model's answer after this one. On 18 real typos the model fixed 5, this
-    /// rule 17 (27 Dec).
+    /// a tie. Names of packages it does not list still get rewritten (\bigtimes -> \bigotimes).
+    /// On 18 real typos the model fixed 5, this rule 17 (27 Dec).
     static func nearestCommand(to name: String, preamble: String) -> String? {
         let letters = String(name.dropFirst())
         // a name some package defines is no typo, the package is not loaded: \href is not \ref
@@ -347,8 +338,8 @@ public enum Repair {
             || i + 1 < a.count && a[i] == b[i + 1] && a[i + 1] == b[i] && a[(i + 2)...] == b[(i + 2)...]
     }
 
-    /// A misspelt command replaced by the nearest known one (`nearestCommand`), or nil. A guess:
-    /// `propose` offers the model's answer after it.
+    /// A misspelt command replaced by the nearest known one (`nearestCommand`), or nil. A guess,
+    /// tried after the other rules.
     static func typoFix(_ source: String, error: String, preamble: String) -> String? {
         guard error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
               let meant = nearestCommand(to: name, preamble: preamble) else { return nil }
@@ -358,8 +349,10 @@ public enum Repair {
 
     /// Every name some package defines (`Commands`).
     static let packaged = Set(Commands.byPackage.values.joined())
-    /// The names only packages outside the default preamble define.
-    static let spelledOut = packaged.subtracting(["latex", "amsmath", "amssymb"].flatMap { Commands.byPackage[$0] ?? [] })
+    /// The names only packages outside the default preamble define, unicode-math aside: its
+    /// table holds amssymb names our amssymb list leaves out (\approxeq), no package calls.
+    static let spelledOut = Set(Commands.byPackage.filter { !["latex", "amsmath", "amssymb", "unicode-math"].contains($0.key) }.values.joined())
+        .subtracting(["latex", "amsmath", "amssymb"].flatMap { Commands.byPackage[$0] ?? [] })
 
     /// One mechanical fix for the error, or nil when no rule applies.
     static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {

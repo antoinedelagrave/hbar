@@ -41,9 +41,12 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\diff x"#),
     NearMiss(.display, #"\sign(x)"#),
     NearMiss(.display, #"\Alpha + 1"#),
-    // known: still a wrong first answer; the model's answer is offered after it
-    NearMiss(.display, #"\bigtimes_i A_i"#, [#"\bigotimes_i A_i"#]),
+    // known: real names of packages not listed in Commands, renamed to one that compiles
     NearMiss(.display, #"\arccot x"#, [#"\arccos x"#]),
+    // unicode-math's names are no typos (\bigtimes is not \bigotimes, \precneq not \preceq)
+    NearMiss(.display, #"\bigtimes_i A_i"#),
+    NearMiss(.display, #"x \precneq y"#),
+    NearMiss(.display, #"a \Nearrow b"#),
     // a doubled first letter is a typo, not a name of its own
     NearMiss(.display, #"a \ccdot b"#, [#"a \cdot b"#]),
     NearMiss(.display, #"a \vee b, \ve, c"#),
