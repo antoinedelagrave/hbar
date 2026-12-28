@@ -33,6 +33,11 @@ import Testing
         ("toggleComment", { _ = LaTeXSyntax.toggleComment($0) }),
         ("unresolvedReferences", { _ = unresolvedReferences(inLog: $0) }),
         ("errorSummary", { _ = errorSummary($0) }),
+        // "b" never follows, so every place the tail fits is tried
+        ("stopRange source", { _ = stopRange(inLog: "! x\nl.1 ...aa\n b", before: "", source: $0) }),
+        ("stopRange log", { _ = stopRange(inLog: "! x\nl.1 " + $0, before: "", source: "x") }),
+        ("stopRange both", { _ = stopRange(inLog: "! x\nl.1 ..." + $0.suffix(150) + "\n b", before: "", source: $0) }),
+        ("stopRange opener", { _ = stopRange(inLog: "! Missing } inserted.", before: "", source: $0) }),
         ("reader", { _ = LaTeXiT.equation(inPDF: Data(("%PDF-1.4\n" + $0).utf8)) }),
         ("stamp", { _ = try? stamp(Data(minimalPDF($0).utf8), scale: 1, tag: "t") }),
     ]

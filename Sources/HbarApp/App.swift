@@ -404,6 +404,8 @@ final class Model {
     }
     var pdf: Data?
     var error: String?
+    /// Where TeX stopped in the source that failed, for the editor to tint.
+    var errorSpan: EditorSpan?
     /// What the Repair button would work on: the render that failed (when a rule or the model
     /// can try), or references that printed ??; nil hides the button.
     var repairable: (job: Job, problem: Problem)?
@@ -611,7 +613,7 @@ final class Model {
             repairTask = nil
             repairing = false
         }
-        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; repairable = nil; return }
+        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; errorSpan = nil; repairable = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
         // an edit cancels this task (.task(id:)): TeX is killed rather than left to finish
@@ -625,12 +627,13 @@ final class Model {
         aiReady = job.ai && Repair.unavailableReason == nil
         switch result {
         case .success(let (data, unresolved)):
-            pdf = data; error = nil
+            pdf = data; error = nil; errorSpan = nil
             // removing them is a rule, and rules come with the AI feature only
             repairable = unresolved.isEmpty || !aiReady ? nil : (job, .unresolved(unresolved))
             lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
         case .failure(let e):
             error = "\(e)"
+            errorSpan = (e as? TeXError)?.sourceRange.map { EditorSpan(range: $0, text: job.equation.source) }
             if aiReady, let tex = e as? TeXError, Repair.canTry(job.equation, error: tex) {
                 repairable = (job, .error(tex))
             } else {
@@ -671,6 +674,7 @@ final class Model {
             repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
             // the old error goes now: the fix compiled, and its own render waits for the debounce
             error = nil
+            errorSpan = nil
             repairable = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -866,7 +870,8 @@ struct EditorView: View {
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
-            CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark)
+            CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark, tint: model.errorSpan,
+                       breathing: model.repairing)
                 .overlay { if model.source.isEmpty { hint(modeHint) } }
                 .card()
                 .frame(height: sourceHeight)

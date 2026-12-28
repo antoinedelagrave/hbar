@@ -8,6 +8,10 @@ public struct TeXError: Error, CustomStringConvertible {
     /// The summary is TeX's own error from its log, so about the source: not a missing engine, a
     /// timeout or a refused option, which no repair of the source can fix.
     public var fromLog = false
+    /// The part of the source TeX stopped at, in UTF-16 units for text views: the last token it
+    /// read (an undefined command, the `^` of a double superscript). nil when the error is
+    /// outside the source or TeX's context line does not match it.
+    public var sourceRange: NSRange?
     public var description: String { summary }
 }
 
@@ -26,7 +30,14 @@ public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOpt
     if let b = eq.background, ![b.red, b.green, b.blue].allSatisfy((0...1).contains) {
         throw TeXError(summary: "background colour \(b.components) is outside 0-1", log: "")
     }
-    let (pdf, log) = try compile(eq.document(fonts: try options.fontPreamble()), options: options, stop: stop)
+    let (before, after) = eq.wrapping(fonts: try options.fontPreamble())
+    let (pdf, log): (Data, String)
+    do {
+        (pdf, log) = try compile(before + eq.source + after, options: options, stop: stop)
+    } catch var error as TeXError where error.fromLog {
+        error.sourceRange = stopRange(inLog: error.log, before: before, source: eq.source)
+        throw error
+    }
     let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
     // the preamble can write this line itself (\typeout): 0pt gave a nan MediaBox
     guard Equation.sizes.contains(classSize) else {
@@ -284,13 +295,175 @@ func texRoot(binDir: String, denied: [String]) -> String {
 
 func errorSummary(_ log: String) -> String? {
     let lines = log.components(separatedBy: "\n")
-    // "! message", or "file:line: message" under -file-line-error
-    guard let i = lines.firstIndex(where: { $0.hasPrefix("!") || $0.firstMatch(of: /^[^\s:]+:\d+:\s/) != nil })
-    else { return nil }
+    guard let i = lines.firstIndex(where: isErrorLine) else { return nil }
     // \PackageError and \ClassError put the reason on "(name)  ..." continuation lines
     let reason = lines[(i + 1)...].prefix { $0.hasPrefix("(") }.map { $0.replacing(/^\([^)]*\)\s*/, with: "") }
     let message = ([lines[i]] + reason).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
     return ([message] + lines[i...].filter { $0.hasPrefix("l.") }.prefix(1)).joined(separator: "\n")
+}
+
+/// "! message", or "file:line: message" under -file-line-error.
+private func isErrorLine(_ line: String) -> Bool {
+    line.hasPrefix("!") || line.firstMatch(of: /^[^\s:]+:\d+:\s/) != nil
+}
+
+/// Where TeX stopped in the source (`TeXError.sourceRange`). TeX cuts its `l.<n>` context line
+/// where it stopped: the top part is what it read, the next log line what it had not. A long
+/// top is cut on the left (`...`), by bytes under pdfTeX, so a cut UTF-8 character decodes as
+/// U+FFFD; then the top's tail may fit in several places and the bottom part picks one. A stop on
+/// the line after the source (caught at the closing `$`) is the source's end. An unclosed group
+/// is noticed only where TeX gives up (the end, a `\\`): then the span is the
+/// innermost opener still open there, TeX's stop the fallback. `before` is the document up to
+/// the source.
+func stopRange(inLog log: String, before: String, source: String) -> NSRange? {
+    let lines = log.components(separatedBy: "\n")
+    guard let i = lines.firstIndex(where: isErrorLine) else { return nil }
+    let stop: String.Index?
+    if let j = lines[i...].firstIndex(where: { $0.hasPrefix("l.") }) {
+        let next = j + 1 < lines.count ? lines[j + 1] : ""
+        guard let s = stopIndex(context: lines[j], next: next, before: before, source: source) else { return nil }
+        stop = s
+    } else {
+        stop = nil // "File ended while scanning use of \frac": no line of the source named
+    }
+    if let kind = Opener(message: lines[i]) {
+        let scan = unclosed(kind, in: source[..<(stop ?? source.endIndex)])
+        // a \right with no \left in a brace group makes TeX close the group there: the \right
+        // is the mistake, not the brace. TeX may stop before its delimiter (\sqrt{x \right) ...)
+        if kind == .brace, var right = scan.strayRight {
+            if source[right] == #"\right"#, case let d = source[right.upperBound...].firstIndex(where: { $0 != " " }) ?? source.endIndex, d < source.endIndex {
+                right = right.lowerBound..<(source[d] == "\\" ? controlSequence(at: d, in: source[...]) : d..<source.index(after: d)).upperBound
+            }
+            return NSRange(right, in: source)
+        }
+        if let opener = scan.opener { return NSRange(opener, in: source) }
+    }
+    return stop.flatMap { lastToken(before: $0, in: source) }.map { NSRange($0, in: source) }
+}
+
+/// TeX ends a line at \n, \r or \r\n (one Character in Swift).
+private func isBreak(_ c: Character) -> Bool { c == "\n" || c == "\r" || c == "\r\n" }
+
+/// The index in `source` TeX's context line (`l.<n> read`, then `next`: what it had not) stops
+/// at; nil when the line is outside the source or does not match it.
+private func stopIndex(context: String, next bottom: String, before: String, source: String) -> String.Index? {
+    guard let m = context.wholeMatch(of: /l\.(\d+)(?: (.*))?/), let n = Int(m.1) else { return nil }
+    let top = String(m.2 ?? "")
+    // TeX prints at most 79 characters a part; longer ones are the preamble's (\typeout)
+    guard top.count <= 200, bottom.count <= 200 else { return nil }
+
+    let firstLine = before.reduce(1) { isBreak($1) ? $0 + 1 : $0 }
+    let head = before.lastIndex(where: isBreak).map { before[before.index(after: $0)...] } ?? before[...]
+    var starts = [source.startIndex]
+    for k in source.indices where isBreak(source[k]) { starts.append(source.index(after: k)) }
+    let k = n - firstLine
+    if k < 0 || k > starts.count { return nil }
+    guard k < starts.count else { return source.endIndex }
+    let end = k + 1 < starts.count ? source.index(before: starts[k + 1]) : source.endIndex
+    let text = source[starts[k]..<end]
+    let lead = k == 0 ? Array(head) : []
+    let line = lead + Array(text)
+    let read: Int
+    if top.hasPrefix("...") {
+        let tail = Array(top.dropFirst(3).drop { $0 == "\u{FFFD}" })
+        var rest = bottom.drop { $0 == " " }
+        if rest.hasSuffix("...") { rest = rest.dropLast(3) }
+        let next = Array(rest.reversed().drop { $0 == "\u{FFFD}" }.reversed())
+        // the document line goes on after the source's last line ("%")
+        let full = line + (k + 1 == starts.count ? Array("%") : [])
+        guard !tail.isEmpty, tail.count <= line.count,
+              let e = (tail.count...line.count).first(where: { e in
+                  line[(e - tail.count)..<e].elementsEqual(tail)
+                      && full[e...].drop { $0 == " " }.starts(with: next.drop { $0 == " " })
+              })
+        else { return nil }
+        read = e
+    } else {
+        guard line.starts(with: top) else { return nil }
+        read = top.count
+    }
+    guard read > lead.count else { return nil }
+    return source.index(starts[k], offsetBy: read - lead.count)
+}
+
+/// The last token before `stop`: `\name`, `\{`, or one character, with the `\left` or `\right`
+/// a delimiter goes with (TeX reads them as one).
+private func lastToken(before stop: String.Index, in source: String) -> Range<String.Index>? {
+    var s = stop
+    while s > source.startIndex, source[source.index(before: s)].isWhitespace { s = source.index(before: s) }
+    guard s > source.startIndex else { return nil }
+    let oddSlashesBefore = { (i: String.Index) -> Bool in
+        var (b, odd) = (i, false)
+        while b > source.startIndex, source[source.index(before: b)] == "\\" { b = source.index(before: b); odd.toggle() }
+        return odd
+    }
+    let lettersBefore = { (i: String.Index) -> String.Index in
+        var w = i
+        while w > source.startIndex, source[source.index(before: w)].isASCII, source[source.index(before: w)].isLetter {
+            w = source.index(before: w)
+        }
+        return w
+    }
+    let w = lettersBefore(s)
+    let last = source.index(before: s)
+    var start = w < s && oddSlashesBefore(w) ? source.index(before: w)
+        : oddSlashesBefore(last) ? source.index(before: last) : last
+    var p = start
+    while p > source.startIndex, source[source.index(before: p)] == " " { p = source.index(before: p) }
+    let q = lettersBefore(p)
+    if ["left", "right"].contains(source[q..<p]), oddSlashesBefore(q) { start = source.index(before: q) }
+    return start..<s
+}
+
+/// What an unclosed-group message asks to close: a brace group (an argument too), or a `\left`.
+private enum Opener {
+    case brace, left
+    init?(message: String) {
+        if message.contains("Missing } inserted") || message.contains("File ended while scanning use of") { self = .brace }
+        else if message.contains(#"Missing \right. inserted"#) { self = .left }
+        else { return nil }
+    }
+}
+
+/// `\name` or `\x` at `i` (a backslash), as TeX reads it.
+func controlSequence(at i: String.Index, in text: Substring) -> Range<String.Index> {
+    var j = text.index(after: i)
+    guard j < text.endIndex else { return i..<j }
+    guard text[j].isASCII, text[j].isLetter else { return i..<text.index(after: j) }
+    while j < text.endIndex, text[j].isASCII, text[j].isLetter { j = text.index(after: j) }
+    return i..<j
+}
+
+/// The innermost `kind` opener still open at the end of `text`: `{`, or `\left` with its
+/// delimiter; and the first `\right` met with no `\left` open in its group. Skips comments and
+/// escaped braces; a closer of the other kind closes nothing.
+private func unclosed(_ kind: Opener, in text: Substring) -> (opener: Range<String.Index>?, strayRight: Range<String.Index>?) {
+    var open: [(kind: Opener, range: Range<String.Index>)] = []
+    var stray: Range<String.Index>?
+    var i = text.startIndex
+    while i < text.endIndex {
+        switch text[i] {
+        case "%":
+            i = text[i...].firstIndex(where: isBreak) ?? text.endIndex
+            continue
+        case "{": open.append((.brace, i..<text.index(after: i)))
+        case "}": if open.last?.kind == .brace { open.removeLast() }
+        case "\\":
+            var name = controlSequence(at: i, in: text)
+            let word = text[name].dropFirst()
+            if word == "left" || word == "right" {
+                var d = name.upperBound
+                while d < text.endIndex, text[d] == " " { d = text.index(after: d) }
+                if d < text.endIndex { name = name.lowerBound..<(text[d] == "\\" ? controlSequence(at: d, in: text) : d..<text.index(after: d)).upperBound }
+                if word == "left" { open.append((.left, name)) } else if open.last?.kind == .left { open.removeLast() } else if stray == nil { stray = name }
+            }
+            i = name.upperBound
+            continue
+        default: break
+        }
+        i = text.index(after: i)
+    }
+    return (open.last { $0.kind == kind }?.range, stray)
 }
 
 /// Scales the page and adds the metadata tag by appending an incremental update to TeX's

@@ -210,6 +210,66 @@ let fixture = URL(fileURLWithPath: #filePath)
     }
 }
 
+/// A source TeX rejects, and the part of it the error points at (nil: nowhere in the source).
+struct ErrorSpot: Sendable, CustomTestStringConvertible {
+    var mode = Mode.display, engine = Engine.pdflatex, extra = "", preamble = Equation.defaultPreamble
+    let source: String, spot: String?
+    /// The spot's last occurrence is meant, not its first.
+    var last = false
+    var testDescription: String { "[\(mode), \(engine)\(extra.isEmpty ? "" : " " + extra)] \(source.prefix(40))" }
+}
+
+let longText = "\\text{" + String(repeating: "é", count: 48) + "} + \\betaa + c"
+let twice = String(repeating: "a", count: 60) + " + \\betaa"
+let errorSpots: [ErrorSpot] = [
+    ErrorSpot(source: #"a + \betaa + c"#, spot: #"\betaa"#),
+    ErrorSpot(extra: "-file-line-error", source: #"a + \betaa + c"#, spot: #"\betaa"#),
+    ErrorSpot(mode: .inline, source: "a\n+ \\betaa\n+ c", spot: #"\betaa"#),
+    ErrorSpot(mode: .align, source: "a &= \\alpah \\\\\nb &= c", spot: #"\alpah"#),
+    ErrorSpot(mode: .text, source: "see $x^2^3$ here", spot: "^", last: true),
+    ErrorSpot(source: "a\t+ \\betaa", spot: #"\betaa"#),
+    // TeX cuts a long line on the left; pdfTeX by bytes, through an é
+    ErrorSpot(source: longText, spot: #"\betaa"#),
+    ErrorSpot(engine: .lualatex, source: longText, spot: #"\betaa"#),
+    // the cut line's tail fits twice: what follows the stop decides
+    ErrorSpot(source: "\\iffalse " + twice + " + y\\fi " + twice + " + z", spot: #"\betaa"#, last: true),
+    // a delimiter is read with its \right
+    ErrorSpot(source: #"a + \right)"#, spot: #"\right)"#),
+    ErrorSpot(preamble: Equation.defaultPreamble + "\\undefinedcommand\n", source: "x", spot: nil),
+    // an unclosed group: TeX notices at the end, the opener is what to close
+    ErrorSpot(source: #"\left( a + b"#, spot: #"\left("#),
+    ErrorSpot(source: #"{a + b"#, spot: "{"),
+    ErrorSpot(source: #"\sqrt{x + \left[ y \right. + z"#, spot: "{"),
+    ErrorSpot(source: #"\left( {a} + \left[ b \right] + c"#, spot: #"\left("#),
+    ErrorSpot(source: #"\left\langle a, b"#, spot: #"\left\langle"#),
+    ErrorSpot(source: #"\{ a + {b"#, spot: "{", last: true),
+    ErrorSpot(source: #"{a + \}"#, spot: "{"),
+    ErrorSpot(source: #"{a + {b"#, spot: "{", last: true),
+    ErrorSpot(source: "{a % }\n+ b", spot: "{"),
+    // TeX names no line of the source: "File ended while scanning use of \frac"
+    ErrorSpot(source: #"\frac{1}{2"#, spot: "{", last: true),
+    ErrorSpot(mode: .text, source: "\\textbf{a\n\nb", spot: "{"),
+    // the group TeX stopped in, not one opened after the stop
+    ErrorSpot(mode: .align, source: "a &= {b \\\\\nc &= {d", spot: "{"),
+    // a \right with no \left closes the brace group it is in ("Missing } inserted"): it is the mistake
+    ErrorSpot(source: #"\frac{a}{b \right] c}"#, spot: #"\right]"#),
+    ErrorSpot(source: #"\sqrt{x \right) + y} + z"#, spot: #"\right)"#),
+]
+
+/// The error points at the part of the source TeX stopped at, in every mode, through TeX's
+/// cut context lines; never into the preamble or the template.
+@Test(arguments: errorSpots) func errorsPointIntoTheSource(_ e: ErrorSpot) throws {
+    var options = CompileOptions()
+    options.engine = e.engine
+    options.extraArguments = e.extra
+    let error = #expect(throws: TeXError.self) {
+        try render(Equation(source: e.source, preamble: e.preamble, mode: e.mode), options: options)
+    }
+    let range = error?.sourceRange.flatMap { Range($0, in: e.source) }
+    let want = e.spot.flatMap { e.source.range(of: $0, options: e.last ? .backwards : []) }
+    #expect(range == want, "\(range.map { String(e.source[$0]) } ?? "nil") at \(range.map { e.source.distance(from: e.source.startIndex, to: $0.lowerBound) } ?? -1); \(error?.summary ?? "")")
+}
+
 /// A package error's reason sits on its "(package)" continuation lines, not on the "!" line;
 /// without them the message read "! Package fontspec Error:" and nothing else.
 @Test func packageErrorsKeepTheirReason() throws {

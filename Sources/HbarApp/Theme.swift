@@ -23,7 +23,12 @@ enum Theme {
     /// Harvard crimson in light mode, a lighter rose in dark (crimson is 2.2:1 on the dark
     /// text background): both above 4.5:1 on the cards and the glass, where systemRed falls to
     /// 3.2:1 in light mode.
-    static let error = Color(nsColor: adaptive(light: 0xA51C30, dark: 0xE0707C))
+    static let error = Color(nsColor: errorRed)
+    /// Behind the source TeX stopped at: the error red at 20%, where every syntax colour a
+    /// token can have stays at 4.5:1 or more (brackets in dark mode: 4.5; comments fall to 3.4:1
+    /// there, but TeX never stops on a comment).
+    static let errorSpan = errorRed.withAlphaComponent(0.2)
+    private static let errorRed = adaptive(light: 0xA51C30, dark: 0xE0707C)
 
     /// Winc's syntax slots (keyword, type, number, comment, function; brackets in its muted text):
     /// "Rice Paper" in light mode, "Night" in dark (github.com/DEEIX-AI/Winc, commit 6000427,

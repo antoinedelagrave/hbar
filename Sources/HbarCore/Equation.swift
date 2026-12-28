@@ -54,21 +54,25 @@ public struct Equation: Equatable, Sendable {
     /// LaTeXiT preamble (article) works unchanged. The `%` newline ends a trailing comment.
     /// `fonts` (CompileOptions.fontPreamble) goes after the user's preamble, so it wins.
     func document(fonts: String = "") -> String {
-        let body = switch mode {
-        case .display: "$\\displaystyle \(source)%\n$"
-        case .inline: "$\(source)%\n$"
-        case .text: "\(source)%\n"
+        let (before, after) = wrapping(fonts: fonts)
+        return before + source + after
+    }
+
+    /// The document around the source: TeX compiles `before + source + after`.
+    func wrapping(fonts: String = "") -> (before: String, after: String) {
+        let (open, close) = switch mode {
+        case .display: ("$\\displaystyle ", "%\n$")
+        case .inline: ("$", "%\n$")
+        case .text: ("", "%\n")
         // aligned, not align*: align* is \linewidth wide, aligned has its natural width
-        case .align: "$\\displaystyle\\begin{aligned}\(source)%\n\\end{aligned}$"
+        case .align: ("$\\displaystyle\\begin{aligned}", "%\n\\end{aligned}$")
         }
-        return Self.objectStreamsOff + preamble + "\n" + fonts + """
+        return (Self.objectStreamsOff + preamble + "\n" + fonts + """
             \\usepackage[active,tightpage]{preview}
             \\setlength\\PreviewBorder{1pt}
             \\begin{document}
-            \\begin{preview}\(body)\\end{preview}
-            \\end{document}
-
-            """
+            \\begin{preview}\(open)
+            """, close + "\\end{preview}\n\\end{document}\n")
     }
     var document: String { document() }
 }
