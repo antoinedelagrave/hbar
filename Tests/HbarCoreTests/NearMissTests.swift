@@ -44,6 +44,31 @@ let nearMisses: [NearMiss] = [
     // \url becomes \texttt, its characters printed
     NearMiss(.text, #"See \url{https://ex.org/~me/a_b} now."#, [#"See \texttt{https://ex.org/\textasciitilde{}me/a\_b} now."#]),
     NearMiss(.text, #"See \url{a\_b} now."#, [#"See \texttt{a\_b} now."#]),
+    // a \right with no \left: paired with the opener the delimiter asks for (the nearest one left
+    // open in its group, else the group's start), then the \right removed
+    NearMiss(.display, #"\alpha + \beta\mu\nu\right)"#, [#"\left( \alpha + \beta\mu\nu\right)"#, #"\alpha + \beta\mu\nu)"#]),
+    NearMiss(.display, #"f(x + y \right)"#, [#"f\left(x + y \right)"#, #"f(x + y )"#]),
+    NearMiss(.display, #"(a)(b \right)"#, [#"(a)\left(b \right)"#, #"(a)(b )"#]),
+    NearMiss(.display, #"(a) + b \right)"#, [#"\left( (a) + b \right)"#, #"(a) + b )"#]),
+    NearMiss(.display, #"\Big| \frac{x}{y} \right|"#, [#"\left| \frac{x}{y} \right|"#, #"\Big| \frac{x}{y} |"#]),
+    NearMiss(.display, #"\frac{a}{b \right]}"#, [#"\frac{a}{\left[ b \right]}"#, #"\frac{a}{b ]}"#]),
+    NearMiss(.display, #"\sqrt{x \right) + y} + z"#, [#"\sqrt{\left( x \right) + y} + z"#, #"\sqrt{x ) + y} + z"#]),
+    // a brace left open is no stray \right: the model's turn
+    NearMiss(.display, #"{a + b"#),
+    NearMiss(.display, #"\langle a, b \right\rangle"#, [#"\left\langle a, b \right\rangle"#, #"\langle a, b \rangle"#]),
+    NearMiss(.display, #"\left( a \right) + b \right)"#, [#"\left( \left( a \right) + b \right)"#, #"\left( a \right) + b )"#]),
+    NearMiss(.display, "% (\na \\right)", ["\\left( % (\na \\right)", "% (\na )"]),
+    NearMiss(.display, #"a \right."#, [#"\left. a \right."#, #"a "#]),
+    // with a relation before it in its group, where the \left went is a guess (real formulas: wrong
+    // 3 of 3): the removal only, after the model's answer. One in a subscript is not at its level
+    NearMiss(.display, #"c = a + b \right)"#, [#"c = a + b )"#]),
+    NearMiss(.display, #"H = -t\sum_{\langle ij \rangle} c^\dagger_i c_j + \text{h.c.}\right) + U"#,
+             [#"H = -t\sum_{\langle ij \rangle} c^\dagger_i c_j + \text{h.c.}) + U"#]),
+    NearMiss(.display, #"a \le b \right)"#, [#"a \le b )"#]),
+    NearMiss(.align, #"a &= b + c \right)"#, [#"a &= b + c )"#]),
+    NearMiss(.display, #"\sqrt{x = y \right)}"#, [#"\sqrt{x = y )}"#]),
+    NearMiss(.display, #"\sum_{n=1}^{N} c_n \right)"#, [#"\left( \sum_{n=1}^{N} c_n \right)"#, #"\sum_{n=1}^{N} c_n )"#]),
+    NearMiss(.display, #"a = \frac{b}{c \right)}"#, [#"a = \frac{b}{\left( c \right)}"#, #"a = \frac{b}{c )}"#]),
 ]
 
 @Test(arguments: nearMisses) func repairNearMisses(_ miss: NearMiss) async throws {

@@ -12,6 +12,8 @@ import Testing
     #expect(!prompt.contains("preview") && !prompt.contains("displaystyle") && prompt.firstMatch(of: /l\.\d/) == nil)
     // cut on the left, at the end, and the line numbers inside messages
     #expect(Repair.clean("! Double superscript.\nl.7 ...review}$\\displaystyle x_i^2^") == "! Double superscript.\nnear: x_i^2^")
+    // cut between } and $: the template did reach the model
+    #expect(Repair.clean("! Extra \\right.\nl.7 ...$\\displaystyle \\alpha + \\beta \\right)") == "! Extra \\right.\nnear: \\alpha + \\beta \\right)")
     #expect(Repair.clean("! Missing $ inserted.\nl.8 $\\end{preview}") == "! Missing $ inserted.\nat the end of the formula")
     #expect(Repair.clean("! LaTeX Error: \\begin{cases} on input line 7 ended by \\end{case}.") == "! LaTeX Error: \\begin{cases} ended by \\end{case}.")
     #expect(Repair.answer(from: "```latex\nAnswer: $$E = mc^2$$\n```") == "E = mc^2")

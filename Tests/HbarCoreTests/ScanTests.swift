@@ -26,6 +26,7 @@ import Testing
         ("removingReferences", { _ = Repair.removingReferences($0, keys: ["a"]) }),
         ("packages", { _ = Repair.packages(in: $0) }),
         ("clean", { _ = Repair.clean($0) }),
+        ("pairingStrayRight", { _ = Repair.pairingStrayRight($0 + #"\right)"#) }),
         ("answers", { _ = Repair.answers(from: $0) }),
         ("unframed", { _ = Repair.unframed("\\begin{aligned}" + $0 + "\\end{aligned}", mode: .align) }),
         ("changedRange", { _ = Repair.changedRange(from: $0, to: $0 + "x") }),

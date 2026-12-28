@@ -119,8 +119,8 @@ public enum Repair {
         }
         let (eq, error) = start
         let pairs = readingCandidates(eq.source, error: error.summary)
-        // a double subscript reads exactly two ways: by rule, both kept
-        if error.summary.contains("Double subscript"), let pair = pairs?.first {
+        // a double subscript and a \right with no \left read exactly two ways: by rule, both kept
+        if error.summary.contains("Double subscript") || strayRight(error.summary), let pair = pairs?.first, pair.count > 1 {
             var readings: [Proposal] = []
             for source in pair {
                 var e = eq
@@ -138,6 +138,12 @@ public enum Repair {
             var other = eq
             other.source = pair[1]
             if try await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
+        }
+        // a stray \right with no guess where its \left went: the removal, after the model's answer
+        if strayRight(error.summary), let only = pairs?.first, only.count == 1, !answer.contains(where: { $0.equation.source == only[0] }) {
+            var removed = eq
+            removed.source = only[0]
+            if try await self.failure(of: removed, options: options) == nil { return answer + [Proposal(equation: removed, byModel: false)] }
         }
         return answer
     }
@@ -508,6 +514,7 @@ public enum Repair {
     /// misspelling whose prefix is a command splits too (\inft: \in ft), so `propose` uses a
     /// glued command's pair only behind the model's answer.
     static func readingCandidates(_ source: String, error: String) -> [[String]]? {
+        if strayRight(error), let pair = pairingStrayRight(source) { return [pair] }
         if error.contains("Double subscript"), let m = source.firstMatch(of: /_([A-Za-z0-9])_([A-Za-z0-9])/) {
             let (a, b) = (m.output.1, m.output.2)
             return [[source.replacingCharacters(in: m.range, with: "_{\(a)_\(b)}"),
@@ -525,6 +532,89 @@ public enum Repair {
         }
         return nil
     }
+
+    /// A \right with no \left: "Extra \right." at the formula's level; inside a brace group TeX
+    /// closes the group there instead ("Missing } inserted"), then `pairingStrayRight` finds it
+    /// or not (a brace simply left open).
+    static func strayRight(_ error: String) -> Bool {
+        error.contains(#"Extra \right."#) || error.contains("Missing } inserted")
+    }
+
+    /// For a stray \right (`strayRight`): the first \right with no \left open in its group, paired, then
+    /// removed (the model swapped it for \left, or gave the source back). The
+    /// pairing puts \left on the nearest opener of the delimiter's kind left open in that group
+    /// (in place of a size command: \Big| becomes \left|), else \left and the opener at the
+    /// group's start, unless a relation sits before it in the group: then the removal alone.
+    /// Nil when no \right is stray or its delimiter has no known opener.
+    static func pairingStrayRight(_ source: String) -> [String]? {
+        let text = source[...]
+        let openerOf: [Substring: Substring] = [")": "(", "]": "[", #"\}"#: #"\{"#, #"\rangle"#: #"\langle"#, "|": "|", #"\|"#: #"\|"#,
+                                                #"\rvert"#: #"\lvert"#, #"\rVert"#: #"\lVert"#, #"\rfloor"#: #"\lfloor"#, #"\rceil"#: #"\lceil"#, ".": "."]
+        let plainOpeners = Set(openerOf.values).subtracting(["|", #"\|"#, "."])
+        struct Open { let opener: Substring, at: String.Index, size: Range<String.Index>? }
+        struct Group { let start: String.Index; var lefts = 0; var open: [Open] = []; var related = false }
+        var groups = [Group(start: text.startIndex)]
+        func token(at i: String.Index) -> Range<String.Index> {
+            text[i] == "\\" ? controlSequence(at: i, in: text) : i..<text.index(after: i)
+        }
+        func skipSpaces(_ i: String.Index) -> String.Index { text[i...].firstIndex { $0 != " " } ?? text.endIndex }
+        var i = text.startIndex
+        while i < text.endIndex {
+            switch text[i] {
+            case "%": i = text[i...].firstIndex(where: \.isNewline) ?? text.endIndex; continue
+            case "{": groups.append(Group(start: text.index(after: i))); i = text.index(after: i); continue
+            case "}": if groups.count > 1 { groups.removeLast() }; i = text.index(after: i); continue
+            default: break
+            }
+            var t = token(at: i)
+            var size: Range<String.Index>?
+            if text[t].wholeMatch(of: /\\[bB]igg?[lmr]?/) != nil, case let d = skipSpaces(t.upperBound), d < text.endIndex,
+               case let next = token(at: d), openerOf[text[next]] != nil || plainOpeners.contains(text[next]) {
+                (size, t) = (t, next) // a sized delimiter: the size command goes with it
+            }
+            let word = text[t]
+            if word == #"\left"# || word == #"\right"#, case let d = skipSpaces(t.upperBound), d < text.endIndex {
+                let delimiter = token(at: d)
+                if word == #"\left"# {
+                    groups[groups.count - 1].lefts += 1
+                } else if groups[groups.count - 1].lefts > 0 {
+                    groups[groups.count - 1].lefts -= 1
+                } else {
+                    guard let opener = openerOf[text[delimiter]] else { return nil }
+                    let group = groups[groups.count - 1]
+                    var paired = source
+                    if let o = group.open.last(where: { $0.opener == opener }) {
+                        if let size = o.size { paired.replaceSubrange(size, with: #"\left"#) } else { paired.insert(contentsOf: #"\left"#, at: o.at) }
+                    } else if !group.related {
+                        paired.insert(contentsOf: #"\left"# + opener + " ", at: group.start)
+                    }
+                    // \right. removed whole: a bare . would print
+                    let removed = source.replacingCharacters(in: t.lowerBound..<(opener == "." ? delimiter.upperBound : delimiter.lowerBound), with: "")
+                    // after a relation, the group's start is a guess: c^\dagger_n = \frac{1}{2}\left(...
+                    // lost its \left, the start went before c^\dagger_n (real formulas: 3 of 3 wrong)
+                    return paired == source ? [removed] : [paired, removed]
+                }
+                i = delimiter.upperBound
+                continue
+            }
+            // in place: a copy of the stack, appended to, would copy it whole at every token
+            let top = groups.count - 1
+            if Self.relations.contains(word) { groups[top].related = true }
+            if word == "|" || word == #"\|"# {
+                if groups[top].open.last?.opener == word { groups[top].open.removeLast() } else { groups[top].open.append(Open(opener: word, at: t.lowerBound, size: size)) }
+            } else if plainOpeners.contains(word) {
+                groups[top].open.append(Open(opener: word, at: t.lowerBound, size: size))
+            } else if let o = openerOf[word], groups[top].open.last?.opener == o {
+                groups[top].open.removeLast()
+            }
+            i = t.upperBound
+        }
+        return nil
+    }
+
+    /// Relations and row or cell breaks: a \left rarely spans one.
+    static let relations: Set<Substring> = ["=", "<", ">", "&", #"\\"#, #"\le"#, #"\leq"#, #"\ge"#, #"\geq"#, #"\ne"#, #"\neq"#,
+                                            #"\approx"#, #"\equiv"#, #"\sim"#, #"\simeq"#, #"\propto"#, #"\to"#, #"\implies"#]
 
     #if canImport(FoundationModels)
     // the same answer every time, so there is nothing to retry. No maximumResponseTokens: a cap
@@ -573,7 +663,9 @@ public enum Repair {
             guard let context = line.wholeMatch(of: /l\.\d+\s*(.*)/)?.1 else { return line }
             var near = String(context)
             // the context may be cut on the left ("...review}$\displaystyle x")
-            if near.hasPrefix("\\begin{preview}") || near.hasPrefix("..."), let end = near.firstRange(of: "}$") {
+            if near.hasPrefix("\\begin{preview}") || near.hasPrefix("..."),
+               // cut between } and $, the $ is all that is left of the template's end
+               let end = near.firstRange(of: "}$") ?? near.firstRange(of: "$\\displaystyle").map({ $0.lowerBound..<near.index(after: $0.lowerBound) }) {
                 near = String(near[end.upperBound...]).replacing(/^\\displaystyle ?/, with: "")
             } else if near.hasPrefix("\\begin{preview}") { // text mode: no $ after it
                 near = String(near.dropFirst("\\begin{preview}".count))
