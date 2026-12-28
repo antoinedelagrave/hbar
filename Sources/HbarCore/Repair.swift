@@ -94,6 +94,11 @@ public enum Repair {
 
     /// Repairs that compile, likelier first: one, two when the source reads two ways, or none.
     public static func propose(for eq: Equation, error: TeXError, options: CompileOptions = CompileOptions()) async throws -> [Proposal] {
+        try await propose(for: eq, error: error, options: options, model: true)
+    }
+
+    /// `model: false`: the rules alone, the same on every Mac (the near-miss tests).
+    static func propose(for eq: Equation, error: TeXError, options: CompileOptions, model: Bool) async throws -> [Proposal] {
         // rules, a few rounds: unwrapping an environment can uncover a \tag error, and each
         // round substitutes one missing package's command (6: ceiling of distinct ones per source)
         var current = eq, failure = error
@@ -127,7 +132,7 @@ public enum Repair {
         }
         // the model, then the other reading of a glued command (\betaa: \beta a, then \beta) when
         // its answer is the first one
-        let answer = try await askModel(eq, error: error, options: options)
+        let answer = model ? try await askModel(eq, error: error, options: options) : []
         if let first = answer.first, let pair = pairs?.first(where: { $0.first == first.equation.source }), pair.count > 1 {
             var other = eq
             other.source = pair[1]

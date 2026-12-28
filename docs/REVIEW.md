@@ -39,7 +39,9 @@ Each line: the class, where it hides, what guards it now.
   absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
   passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
-  by that test, not only by a probe of the one input that found it. An entry with two untrusted
+  by that test, not only by a probe of the one input that found it. Each new branch of a scanner
+  (a `\verb` skip, a comment skip) gets a piece that reaches it: a test whose inputs never enter
+  the branch passes whatever the branch costs. An entry with two untrusted
   inputs (a source and a name TeX quotes from it) also gets an entry growing both at once: each
   long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
@@ -56,10 +58,14 @@ Each line: the class, where it hides, what guards it now.
 - A repair rule that returns a wrong answer which compiles, where the model or nothing was
   right (a misspelling rule turning `\sgn` into `\sin`, escaping the `&` of a tabular in prose).
   An eval made of real typos does not see it: it measures what a rule finds, not what it breaks.
-  Guard: `misspellingsLeaveNamesThatAreNotTypos`, `textSpecialsSpareWhatIsNotText`,
-  `undefinedCommandsAskTheModelFirst`. Manual: for a new rule or a new order in `propose`,
-  compare `hbar repair` before and after on near misses (commands of packages not loaded, names
-  of one to three letters, alignments and keys in prose, URLs).
+  A rule's output that `propose` treats as certain (unwraps, substitutes) is also where the
+  model starts, so a wrong certain output spoils the model's answer too (`\bra{a}\ket{b}` is
+  kept out of it). Guard: `repairNearMisses` (NearMissTests.swift: what the rules alone give for
+  each near miss and each input a review found, no model, so CI runs it), plus
+  `textSpecialsSpareWhatIsNotText`, `urlArgumentsCompileInTexttt`, `substitutesHandOn`, and
+  `undefinedCommandsAskTheModel`, which runs only where Apple Intelligence does (not in CI). A
+  new rule or a new order in `propose` adds its near misses there first (commands of packages
+  not loaded, names of one to three letters, alignments and keys in prose, URLs).
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's
@@ -84,6 +90,23 @@ Each line: the class, where it hides, what guards it now.
   full sha; a short one matches nothing); wait for a run still going. The "app (Xcode 26)" job
   is the only check of the older toolchain users build with, and the cask ships from the tag.
 - The demo GIF retaken if the UI changed.
+
+## Rounds
+
+A change's verdict is decided before its code, so reviews end instead of repeating:
+
+1. Acceptance first: the change lists what it must fix and what it must leave unchanged (near
+   misses: inputs it should not touch). Both are tests before the code exists; a new repair rule
+   passes its near misses (`repairNearMisses`) before its gains are measured, and each accepted
+   finding about a rule adds a line there.
+2. One fresh review per change. Each finding is sorted by what it does to the person: a wrong
+   answer, or one worse than before, is fixed with a test that fails first; "no repair" or a rare
+   degraded answer is a known limit, one line in the project doc, fixed only when the fix
+   deletes code or is one line.
+3. Fixes from a review get a second review only when they add code to a path the table above
+   marks for a fresh review, and that review covers the fixes' diff alone. Findings in the fixes
+   themselves mean the design is producing them: ask whether the code should exist before
+   patching again.
 
 ## Brief for a fresh reviewer (person or agent)
 
