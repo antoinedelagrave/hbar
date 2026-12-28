@@ -109,7 +109,9 @@ public enum Repair {
         var start = (eq: eq, error: error), certainOnly = true
         for _ in 0..<6 {
             let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
-            guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
+            guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary,
+                                                 preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")),
+                  fixed != current.source else { break }
             current.source = fixed
             guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
             failure = next
@@ -197,9 +199,10 @@ public enum Repair {
         var proposals: [Proposal] = []
         // one answer: two readings come from rules only, the model is not asked for them. At least
         // half the source's length: rule 1 keeps every term, and given a 150-row align the model
-        // once answered with a worked example instead (since removed), which compiled
+        // once answered with a worked example instead (since removed), which compiled. Nothing
+        // invented: answers that compile can still add terms (`inventsNothing`)
         if let answer = answers(from: reply.content).first, case let source = unframed(answer, mode: eq.mode), source != eq.source,
-           source.count * 2 >= eq.source.count {
+           source.count * 2 >= eq.source.count, inventsNothing(source, from: eq.source) {
             try Task.checkCancellation()
             var fixed = eq
             fixed.source = source
@@ -213,6 +216,24 @@ public enum Repair {
     }
 
     // MARK: rules
+
+    /// The commands `answer` adds are paid for by what it removes: commands, and non-ASCII
+    /// characters (∈ -> \in). Closing a pair, and \text around a non-ASCII word (x \text{où} y),
+    /// are free. On real formulas the model added `\norm{...}` and `^n \subset \mathbb{R}^n`, which
+    /// compile (corpus eval, 27 Dec: 11 wrong answers refused, no right one, of 183).
+    static func inventsNothing(_ answer: String, from source: String) -> Bool {
+        func count<S: Sequence>(_ items: S) -> [String: Int] where S.Element: StringProtocol {
+            items.reduce(into: [:]) { $0[String($1), default: 0] += 1 }
+        }
+        let commands = /\\[A-Za-z]+/
+        let had = count(source.matches(of: commands).map(\.output)), has = count(answer.matches(of: commands).map(\.output))
+        var free = [#"\left"#, #"\right"#, #"\begin"#, #"\end"#].reduce(into: [String: Int]()) { $0[$1] = .max }
+        free[#"\text"#] = answer.matches(of: /\\text\{([^{}]*)\}/).filter { $0.output.1.contains { !$0.isASCII } }.count
+        let added = has.reduce(0) { $0 + max(0, $1.value - had[$1.key, default: 0] - free[$1.key, default: 0]) }
+        let removed = had.reduce(0) { $0 + max(0, $1.value - has[$1.key, default: 0]) }
+        let wide = count(source.filter { !$0.isASCII }.map(String.init)), kept = count(answer.filter { !$0.isASCII }.map(String.init))
+        return added <= removed + wide.reduce(0) { $0 + max(0, $1.value - kept[$1.key, default: 0]) }
+    }
 
     static let displayEnvironments = "equation|align|gather|multline|flalign|alignat|eqnarray|displaymath"
     // computed: a Regex is not Sendable, so it cannot be a stored static. Removed through
@@ -271,8 +292,43 @@ public enum Repair {
         return nil
     }
 
+    /// The command a misspelt name meant: one edit away (a letter swapped, missing, extra or
+    /// wrong) among the loaded packages' names (`Commands`) and the preamble's definitions, the
+    /// most used (`Commands.usage`). Nil under 4 letters (\sgn is no typo of \sin, \RR none of
+    /// \Re), for a known name plus one or two letters (glued, \betaa: the readings' case), and on
+    /// a tie. Before the model: on 18 real typos the model fixed 5, this rule 17 (27 Dec).
+    static func nearestCommand(to name: String, preamble: String) -> String? {
+        let letters = String(name.dropFirst())
+        // a name some package defines is no typo, the package is not loaded: \href is not \ref
+        guard letters.count >= 4, !Commands.byPackage.values.contains(where: { $0.contains(letters) }) else { return nil }
+        var known = Set(Commands.byPackage["latex"] ?? [])
+        for package in packages(in: preamble) { known.formUnion(Commands.byPackage[package] ?? []) }
+        // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
+        for m in preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/) {
+            known.insert(String(m.output.1))
+        }
+        if known.contains(where: { letters.hasPrefix($0) && (1...2).contains(letters.count - $0.count) }) { return nil }
+        let close = known.filter { oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
+        guard let best = close.first, close.count == 1 || Commands.usage[best, default: 0] > Commands.usage[close[1], default: 0] else { return nil }
+        return "\\" + best
+    }
+
+    /// `a` and `b` differ by one edit: a letter wrong, missing, extra, or two neighbours swapped.
+    static func oneEdit(_ a: String, _ b: String) -> Bool {
+        guard abs(a.count - b.count) <= 1, a != b else { return false }
+        let a = Array(a), b = Array(b)
+        var i = 0
+        while i < min(a.count, b.count), a[i] == b[i] { i += 1 }
+        if a.count != b.count {
+            let (short, long) = a.count < b.count ? (a, b) : (b, a)
+            return short[i...] == long[(i + 1)...]
+        }
+        return a[(i + 1)...] == b[(i + 1)...]
+            || i + 1 < a.count && a[i] == b[i + 1] && a[i + 1] == b[i] && a[(i + 2)...] == b[(i + 2)...]
+    }
+
     /// One mechanical fix for the error, or nil when no rule applies.
-    static func ruleFix(_ source: String, mode: Mode, error: String) -> String? {
+    static func ruleFix(_ source: String, mode: Mode, error: String, preamble: String = "") -> String? {
         if let unwrapped = unwrap(source, mode: mode, error: error) { return unwrapped }
         // numbering: nothing is numbered in a formula on its own
         if error.contains("\\tag") || error.contains("\\label") || error.contains("\\nonumber") || error.contains("\\notag"),
@@ -293,6 +349,12 @@ public enum Repair {
         }
         // a command from a package that is not loaded: its standard equivalent
         if let fixed = substitute(source, error: error) { return fixed }
+        // a misspelt command: the nearest known one
+        if error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
+           let meant = nearestCommand(to: name, preamble: preamble) {
+            let fixed = source.replacing(try! Regex(NSRegularExpression.escapedPattern(for: name) + "(?![A-Za-z])"), with: meant)
+            return fixed != source ? fixed : nil
+        }
         // & # _ in text are characters, not TeX's
         if error.contains("Misplaced alignment tab character &") || error.contains("macro parameter character #")
             || error.contains("Missing $ inserted"), let fixed = escapingTextSpecials(source, mode: mode) {

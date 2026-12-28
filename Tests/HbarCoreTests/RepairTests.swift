@@ -279,3 +279,47 @@ import Testing
     #expect(Repair.changedRange(from: "😀 \\alpah", to: "😀 \\alpha") == NSRange(location: 7, length: 2))
     #expect(Repair.changedRange(from: "same", to: "same").length == 0)
 }
+
+/// The model's answers on real formulas (27 Dec corpus eval): it adds content that compiles,
+/// so the compile check passes it. An answer may add commands only for those, and the non-ASCII
+/// characters, it removes; closing a pair (\left \right, \begin \end) and \text around a
+/// non-ASCII word are fixes.
+@Test(arguments: [
+    // invented: refused
+    (#"\mathbb{Z"#, #"\mathbb{Z}^n \subset \mathbb{R}^n"#, false),
+    (#"\vb{G_c(z)"#, #"\norm{\vb{G_c(z)}}"#, false),
+    (#"\nu=\{1, 2,\ldts, N_{\rm b}\}"#, #"\nu=\{1, 2,\langle\text{d} \rangle, N_{\rm b}\}"#, false),
+    (#"\theta^A_{3\igma}"#, #"\theta^A_{3\boldsymbol{\Sigma}}"#, false),
+    (#"H_{\textimp}}"#, #"\mathbb{H}_{\text{imp}}"#, false),
+    (#"\tildeB}/2"#, #"\tilde{\mathcal{B}}/2"#, false),
+    (#"\mathcal{P} = τ_x\mathcal{K}"#, #"\mathcal{P} = \tau_{\text{x}}\mathcal{K}"#, false),
+    // fixes: kept
+    (#"\alpah + 1"#, #"\alpha + 1"#, true),
+    (#"\betaa"#, #"\beta a"#, true),
+    (#"\sgn(x)"#, #"\operatorname{sgn}(x)"#, true),
+    (#"x ∈ ℝ"#, #"x \in \mathbb{R}"#, true),
+    (#"\left\| v \|_2"#, #"\left\| v \right\|_2"#, true),
+    (#"\begin{aligned} a &= b \\ c &= d"#, #"\begin{aligned} a &= b \\ c &= d \end{aligned}"#, true),
+    ("x où y", #"x \text{où} y"#, true),
+    (#"\frac{1}{2"#, #"\frac{1}{2}"#, true),
+]) func modelAnswersInventNothing(source: String, answer: String, kept: Bool) {
+    #expect(Repair.inventsNothing(answer, from: source) == kept)
+}
+
+/// The vocabulary follows the preamble: a package's commands only when it is loaded, and what
+/// the preamble defines.
+@Test func misspeltCommandsMatchThePreamble() {
+    let physics = "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{physics}"
+    #expect(Repair.nearestCommand(to: #"\laplacain"#, preamble: physics) == #"\laplacian"#)
+    #expect(Repair.nearestCommand(to: #"\laplacain"#, preamble: Equation.defaultPreamble) == nil)
+    // commented out: not loaded
+    #expect(Repair.nearestCommand(to: #"\laplacain"#, preamble: "% \\usepackage{physics}") == nil)
+    // a known name plus letters reads as glued (\exp vl): the readings' case
+    #expect(Repair.nearestCommand(to: #"\expvl"#, preamble: physics) == nil)
+    // a command of a package that is not loaded is no typo
+    #expect(Repair.nearestCommand(to: #"\href"#, preamble: Equation.defaultPreamble) == nil)
+    #expect(Repair.nearestCommand(to: #"\textcolor"#, preamble: Equation.defaultPreamble) == nil)
+    let defined = "\\newcommand{\\Hamil}{\\mathcal{H}}\n\\DeclareMathOperator{\\sign}{sgn}\n\\def\\kB{k_B}"
+    #expect(Repair.nearestCommand(to: #"\Hamli"#, preamble: defined) == #"\Hamil"#)
+    #expect(Repair.nearestCommand(to: #"\sigb"#, preamble: defined) == #"\sign"#)
+}

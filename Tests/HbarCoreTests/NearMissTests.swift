@@ -20,13 +20,26 @@ let nearMisses: [NearMiss] = [
     NearMiss(.display, #"\ce{H2O}"#),
     NearMiss(.display, #"\si{m}"#),
     NearMiss(.display, #"\mathbbm{1}"#),
-    NearMiss(.display, #"\langle x \rangel^2"#),
+    // a misspelt command of 4+ letters: the nearest known one (real formulas, 27 Dec: the model
+    // gave \mathbb{P} for \mahcal{P}, \norm{\vb{\Gamma}} for \vb{\Gamm})
+    NearMiss(.display, #"\langle x \rangel^2"#, [#"\langle x \rangle^2"#]),
+    NearMiss(.display, #"\mahcal{P}"#, [#"\mathcal{P}"#]),
+    NearMiss(.display, #"\Simga^2 + \Simga"#, [#"\Sigma^2 + \Sigma"#]),
+    NearMiss(.display, #"\mega t"#, [#"\omega t"#]),
+    // two as close: the one used most (\qquad 16, \quad 2)
+    NearMiss(.display, #"a \quqad b"#, [#"a \qquad b"#]),
+    // two misspelt: one per rule round
+    NearMiss(.display, #"\theat_1 + \alpah"#, [#"\theta_1 + \alpha"#]),
+    // under 4 letters, a known name plus letters (glued), a tie: the model's turn
+    NearMiss(.display, #"\pha + 1"#),
+    NearMiss(.display, #"p \impliess q"#),
+    NearMiss(.display, #"\bigcip_i A_i"#),
     NearMiss(.display, #"a \vee b, \ve, c"#),
     NearMiss(.display, #"\alpha + \betaa"#),
     // substitutes: only with their brace argument; one right answer, so what follows starts after it
     NearMiss(.display, #"\ket\psi"#),
     NearMiss(.display, #"\bra\phi"#),
-    NearMiss(.display, #"\bm{v} = \alpah"#),
+    NearMiss(.display, #"\bm{v} = \alpah"#, [#"\boldsymbol{v} = \alpha"#]),
     NearMiss(.display, #"\bm{v} + a_i_j"#, [#"\boldsymbol{v} + a_{i_j}"#, #"\boldsymbol{v} + a_{ij}"#]),
     // known limit: physics meant ⟨a|b⟩
     NearMiss(.display, #"\bra{a}\ket{b}"#, [#"\langle a||b\rangle"#]),
