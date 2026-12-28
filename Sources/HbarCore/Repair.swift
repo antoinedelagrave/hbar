@@ -102,7 +102,7 @@ public enum Repair {
         // guesses
         var start = (eq: eq, error: error), certainOnly = true
         for _ in 0..<6 {
-            let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary)
+            let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
             guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary), fixed != current.source else { break }
             current.source = fixed
             guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
@@ -133,26 +133,7 @@ public enum Repair {
             other.source = pair[1]
             if try await self.failure(of: other, options: options) == nil { return answer + [Proposal(equation: other, byModel: false)] }
         }
-        if !answer.isEmpty { return answer }
-        // nothing from the model that compiles: a misspelt command's nearest known commands, two
-        // at most, from the likeliest group with one that compiles (6 renders at most). After
-        // the model, not before: one edit also turns names that are no typo into commands that
-        // compile (\sgn -> \sin, where the model wrote \operatorname{sgn})
-        if let groups = misspellings(eq.source, error: error.summary) {
-            var renders = 0
-            for group in groups where renders < 6 {
-                var found: [Proposal] = []
-                for source in group where found.count < 2 && renders < 6 {
-                    var e = eq
-                    e.source = source
-                    renders += 1
-                    if try await self.failure(of: e, options: options) == nil { found.append(Proposal(equation: e, byModel: false)) }
-                }
-                if !found.isEmpty { return found }
-                try Task.checkCancellation()
-            }
-        }
-        return []
+        return answer
     }
 
     /// The span a repair wrote, in `new`'s UTF-16 offsets (NSTextView's ranges): `new` minus the
@@ -318,18 +299,27 @@ public enum Repair {
     ]
 
     /// The undefined command TeX names, replaced from `substitutes`; nil when it is not there.
-    static func substitute(_ source: String, error: String) -> String? {
+    /// `certainOnly`: not \bra and \ket, whose output next to each other (⟨a||b⟩) is not what
+    /// physics meant (⟨a|b⟩), so the model is not handed it as settled.
+    static func substitute(_ source: String, error: String, certainOnly: Bool = false) -> String? {
         guard error.contains("Undefined control sequence"), let name = undefinedCommand(in: error),
+              !(certainOnly && [#"\bra"#, #"\ket"#].contains(name)),
               let fixed = substituting(name, in: source), fixed != source else { return nil }
         return fixed
     }
 
-    /// Characters TeX reads as its own, written so that text prints them.
+    /// A \url argument written so that \texttt prints it: TeX's characters escaped, the escapes
+    /// already written (\_, \#) kept, any other backslash and the caret printed as characters.
     static func textEscaped(_ s: ArraySlice<Character>) -> String {
-        var out = ""
-        for c in s {
+        var out = "", escaped = false
+        for (k, c) in zip(s.indices, s) {
+            if escaped { out.append(c); escaped = false; continue }
             switch c {
+            case "\\":
+                if k + 1 < s.endIndex, "_#%&$~^{}".contains(s[k + 1]) { out.append(c); escaped = true }
+                else { out += #"\textbackslash{}"# }
             case "~": out += #"\textasciitilde{}"#
+            case "^": out += #"\textasciicircum{}"#
             case "_", "#", "%", "&", "$": out += "\\" + String(c)
             default: out.append(c)
             }
@@ -337,11 +327,11 @@ public enum Repair {
         return out
     }
 
-    /// Every `\name` (not a longer command) replaced from `substitutes`, or by `template` when
-    /// given; nil when there is neither. An occurrence of a #1 template without a brace argument
-    /// is left as written. Linear: the braces are matched once, not searched from each occurrence.
-    static func substituting(_ name: String, in source: String, with template: String? = nil) -> String? {
-        guard let template = template ?? substitutes[String(name.dropFirst())] else { return nil }
+    /// Every `\name` (not a longer command) replaced from `substitutes`; nil when `name` is not
+    /// in it. An occurrence of a #1 command without a brace argument is left as written. Linear:
+    /// the braces are matched once, not searched from each occurrence.
+    static func substituting(_ name: String, in source: String) -> String? {
+        guard let template = substitutes[String(name.dropFirst())] else { return nil }
         let s = Array(source)
         var closing: [Int: Int] = [:], open: [Int] = [], i = 0
         while i < s.count {
@@ -377,102 +367,6 @@ public enum Repair {
         return out
     }
 
-    /// Commands the default preamble defines, commonest first: the misspelling rule's candidates.
-    static let knownCommands = """
-        frac alpha beta gamma delta lambda mu sigma pi theta omega phi psi epsilon rho tau eta nu xi chi zeta kappa
-        iota varepsilon varphi vartheta Delta Gamma Lambda Sigma Omega Phi Psi Theta Pi Xi Upsilon upsilon varrho
-        varsigma varpi sum int sqrt partial infty nabla cdot times left right leq geq neq approx equiv sim propto
-        pm mp in notin subset subseteq supset supseteq cup cap emptyset forall exists to rightarrow leftarrow
-        Rightarrow Leftarrow leftrightarrow Leftrightarrow implies iff mapsto langle rangle ldots cdots dots vdots
-        ddots mathbb mathcal mathrm mathbf boldsymbol text hat bar vec tilde dot ddot overline underline widehat
-        widetilde sin cos tan log ln exp lim max min sup inf det dim ker arg deg sinh cosh tanh arcsin arccos
-        arctan sec csc cot binom prod oint iint iiint bigcup bigcap quad qquad hbar ell Re Im aleph prime circ
-        bullet star dagger perp parallel angle wedge vee oplus otimes odot neg lnot land lor setminus mid
-        lvert rvert lVert rVert vert Vert lfloor rfloor lceil rceil big Big bigg Bigg operatorname mathit
-        mathsf mathtt displaystyle textstyle simeq cong ll gg prec succ preceq succeq le ge ne div ast
-        uparrow downarrow updownarrow longrightarrow longleftarrow Longrightarrow longmapsto hookrightarrow
-        overrightarrow overbrace underbrace stackrel overset underset dfrac tfrac cfrac pmod bmod
-        triangle square Box diamond flat sharp natural top bot vdash models varnothing complement
-        """.split(whereSeparator: \.isWhitespace).map(String.init)
-    /// Those of them that take an argument: a candidate followed by none (`\dot,`) is not one.
-    static let takesArgument: Set<String> = ["frac", "sqrt", "mathbb", "mathcal", "mathrm", "mathbf", "boldsymbol",
-        "text", "hat", "bar", "vec", "tilde", "dot", "ddot", "overline", "underline", "widehat", "widetilde",
-        "binom", "operatorname", "mathit", "mathsf", "mathtt", "overrightarrow", "overbrace", "underbrace",
-        "stackrel", "overset", "underset", "dfrac", "tfrac", "cfrac", "pmod"]
-
-    /// The undefined command's nearest known commands, as repaired sources grouped by how likely
-    /// they are: a swap of two letters, then a missing letter, an extra one, a wrong one (one
-    /// edit; two for names of six letters or more, after all one-edit groups), each group
-    /// commonest first. An extra letter at the end is a command glued to a letter: \beta a, then
-    /// \beta. Nil when the error is not an undefined command or nothing is near.
-    static func misspellings(_ source: String, error: String) -> [[String]]? {
-        guard error.contains("Undefined control sequence"), let name = undefinedCommand(in: error) else { return nil }
-        let typed = Array(name.dropFirst())
-        // a package's command (\ket\psi) is no typo; one edit changes half of a name of one or
-        // two letters (\RR -> \Re, \dv -> \div)
-        guard substitutes[String(typed)] == nil, typed.count >= 3 else { return nil }
-        let limit = typed.count >= 6 ? 2 : 1
-        // what follows the command itself (not a longer one, not in a comment): one that needs
-        // an argument and has none is not it. Linear: one pass, the name compared in place
-        let s = Array(source)
-        var after: Character?, k = 0
-        scan: while k < s.count {
-            switch s[k] {
-            case "%": while k < s.count, s[k] != "\n" { k += 1 }
-            case "\\":
-                let end = k + 1 + typed.count
-                if end <= s.count, s[k + 1..<end].elementsEqual(typed), end == s.count || !s[end].isLetter {
-                    after = s[end...].first { !$0.isWhitespace }
-                    break scan
-                }
-                k += 1 // the escaped character goes with its backslash (\\, \%)
-            default: break
-            }
-            k += 1
-        }
-        let bare = after.map { ",.;:)]}&".contains($0) } ?? true
-        var near: [(group: [Int], frequency: Int, name: String)] = []
-        for (frequency, known) in knownCommands.enumerated() {
-            let k = Array(known)
-            guard abs(k.count - typed.count) <= limit, k != typed, !(bare && takesArgument.contains(known)) else { continue }
-            let d = editDistance(typed, k)
-            guard d <= limit else { continue }
-            // 0 swap, 1 missing letter, 2 extra letter, 3 wrong letter
-            let kind = d > 1 ? 0 : k.count > typed.count ? 1 : k.count < typed.count ? 2 : k.sorted() == typed.sorted() ? 0 : 3
-            // one wrong letter in three is another command (\sgn -> \sin), not a typo
-            if kind == 3, typed.count < 4 { continue }
-            near.append(([d, kind], frequency, known))
-        }
-        guard !near.isEmpty else { return nil }
-        let order = Array(Set(near.map(\.group))).sorted { $0.lexicographicallyPrecedes($1) }
-        return order.map { group in
-            near.filter { $0.group == group }.sorted { $0.frequency < $1.frequency }.flatMap { candidate -> [String] in
-                let known = candidate.name
-                // glued: the extra letter is the next symbol, unless the command takes an
-                // argument (\mathbbm{1} is \mathbb{1}: \mathbb m{1} would make m the argument)
-                if group == [1, 2], typed.starts(with: known), !takesArgument.contains(known) {
-                    let rest = String(typed.dropFirst(known.count))
-                    return [#"\\#(known) \#(rest)"#, #"\\#(known)"#].compactMap { substituting(name, in: source, with: $0) }
-                }
-                return [substituting(name, in: source, with: #"\\#(known)"#)].compactMap { $0 }
-            }
-        }
-    }
-
-    /// Edits between two short names: insertions, deletions, substitutions, swaps of neighbours.
-    static func editDistance(_ a: [Character], _ b: [Character]) -> Int {
-        var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
-        for i in 0...a.count { d[i][0] = i }
-        for j in 0...b.count { d[0][j] = j }
-        for i in stride(from: 1, through: a.count, by: 1) {
-            for j in stride(from: 1, through: b.count, by: 1) {
-                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
-                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1) }
-            }
-        }
-        return d[a.count][b.count]
-    }
-
     /// The source with & and # escaped wherever TeX reads text (prose in text mode, the argument
     /// of \text and its kin, outside any $...$ inside them), and _ there too when it ends a word
     /// of two letters or more (run_02, max_iter: x_1, a_ij read as math left undelimited). Left
@@ -481,8 +375,10 @@ public enum Repair {
     static func escapingTextSpecials(_ source: String, mode: Mode) -> String? {
         let textCommands: Set<String> = ["text", "textrm", "textit", "textbf", "textsf", "texttt", "textup",
                                          "textnormal", "mbox", "hbox", "emph", "intertext", "shortintertext"]
-        let keyCommands: Set<String> = ["label", "ref", "eqref", "pageref", "autoref", "cref", "Cref", "cite", "citep", "citet",
-                                        "nocite", "includegraphics", "input", "include", "href", "url", "color", "textcolor"]
+        // keys and file names: every \ref- and \cite-like command (`referenceNames`), and these
+        let keyCommands: Set<String> = ["label", "includegraphics", "input", "include", "href", "url", "hyperref",
+                                        "hyperlink", "hypertarget", "color", "textcolor"]
+        let referenceCommand = try! Regex(referenceNames)
         let alignmentEnvironments: Set<String> = ["tabular", "tabularx", "array", "align", "alignat", "flalign", "gather",
                                                   "multline", "equation", "eqnarray", "displaymath", "math"]
         let s = Array(source)
@@ -502,20 +398,24 @@ public enum Repair {
                     var j = i + 1
                     while j < s.count, s[j].isLetter { j += 1 }
                     let command = String(s[i + 1..<j])
-                    if command == "verb", j < s.count { // \verb|...|: as written
+                    if command == "verb", j < s.count { // \verb|...|, \verb*|...|: as written
+                        if s[j] == "*", j + 1 < s.count { j += 1 }
                         let delimiter = s[j]
                         j += 1
                         while j < s.count, s[j] != delimiter { j += 1 }
                         i = j + 1
                         continue
                     }
-                    if command == "begin" || command == "end", j < s.count, s[j] == "{" {
-                        var e = j + 1
+                    // TeX skips blanks before the argument: \begin {tabular}
+                    var b = j
+                    if command == "begin" || command == "end" { while b < s.count, s[b] == " " || s[b] == "\t" || s[b] == "\n" { b += 1 } }
+                    if command == "begin" || command == "end", b < s.count, s[b] == "{" {
+                        var e = b + 1
                         while e < s.count, s[e].isLetter { e += 1 }
-                        let environment = String(s[j + 1..<e])
+                        let environment = String(s[b + 1..<e])
                         if e < s.count, s[e] == "*" { e += 1 }
                         if e < s.count, s[e] == "}", alignmentEnvironments.contains(environment) {
-                            let closer = #"\end{"# + String(s[j + 1..<e]) + "}"
+                            let closer = #"\end{"# + String(s[b + 1..<e]) + "}"
                             if command == "begin" { frames.append((false, closer)) }
                             else if frames.last!.closer == closer { frames.removeLast() }
                             i = e + 1
@@ -523,7 +423,7 @@ public enum Repair {
                         }
                     }
                     textArgument = textCommands.contains(command)
-                    keyArgument = keyCommands.contains(command)
+                    keyArgument = keyCommands.contains(command) || command.wholeMatch(of: referenceCommand) != nil
                     i = j
                     continue
                 }
