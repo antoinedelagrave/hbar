@@ -3,11 +3,12 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Repair of a source TeX rejects, offered only where Apple Intelligence runs. Rules first: what
-/// has one right answer (a pasted environment, numbering, references, pasted delimiters) or
-/// exactly two (`a_i_j`) is fixed without the model, so nothing is invented. Then the on-device
-/// Apple Foundation Model (macOS 26+, every mode), from the person's source, with a glued
-/// command's other reading (`\betaa`) behind its answer. Every proposal is rendered and offered
+/// Repair of a source TeX rejects, offered only where Apple Intelligence runs. Rules first, so
+/// nothing is invented: pasted delimiters and environments, numbering, references, commands of
+/// packages not loaded, & # _ in text, the two readings of `a_i_j`. Then the on-device Apple
+/// Foundation Model (macOS 26+, every mode), from the person's source or what the rules with one
+/// right answer (unwraps, substitutes) made of it, with a glued command's other reading
+/// (`\betaa`) behind its answer. Every proposal is rendered and offered
 /// only if it compiles; compiling is not being right, so front ends show it for the person to
 /// accept.
 public enum Repair {
@@ -100,7 +101,7 @@ public enum Repair {
     /// `model: false`: the rules alone, the same on every Mac (the near-miss tests).
     static func propose(for eq: Equation, error: TeXError, options: CompileOptions, model: Bool) async throws -> [Proposal] {
         // rules, a few rounds: unwrapping an environment can uncover a \tag error, and each
-        // round substitutes one missing package's command (6: ceiling of distinct ones per source)
+        // round substitutes one missing package's command (6: a cap on TeX runs)
         var current = eq, failure = error
         // where the readings and the model start: the person's source, or what unwrapping and
         // substitutes alone made of it (one right answer each), never the output of a rule that
@@ -384,8 +385,7 @@ public enum Repair {
         let keyCommands: Set<String> = ["label", "includegraphics", "input", "include", "href", "url", "hyperref",
                                         "hyperlink", "hypertarget", "color", "textcolor"]
         let referenceCommand = try! Regex(referenceNames)
-        let alignmentEnvironments: Set<String> = ["tabular", "tabularx", "array", "align", "alignat", "flalign", "gather",
-                                                  "multline", "equation", "eqnarray", "displaymath", "math"]
+        let alignmentEnvironments = Set(displayEnvironments.split(separator: "|").map(String.init)).union(["tabular", "tabularx", "array", "math"])
         let s = Array(source)
         // each frame: whether TeX reads text in it, and what closes it
         var frames: [(text: Bool, closer: String)] = [(mode == .text, "")]
