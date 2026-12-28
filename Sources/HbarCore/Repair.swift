@@ -303,7 +303,7 @@ public enum Repair {
     /// wrong) among the loaded packages' names (`Commands`) and the preamble's definitions, the
     /// most used (`Commands.usage`). Nil under 4 letters (\sgn is no typo of \sin, \RR none of
     /// \Re), for a known name plus one or two letters (glued, \betaa: the readings' case), and on
-    /// a tie. Names of packages it does not list still get rewritten (\arccot -> \arccos).
+    /// a tie. Names its lists lack still get rewritten (physics's \arccot -> \arccos).
     /// On 18 real typos the model fixed 5, this rule 17 (27 Dec).
     static func nearestCommand(to name: String, preamble: String) -> String? {
         let letters = String(name.dropFirst())
@@ -632,7 +632,8 @@ public enum Repair {
     /// group with a \left open: TeX says "forgotten \right", the braces balance, nil).
     /// A guess, after the model's answer: a dropped { gives the same message, and there the
     /// removal changes the formula (x^{2+y} written x^2+y}). On real formulas (28 Dec): right on 21
-    /// of 21 extra braces, wrong on 9 of 9 dropped {. Skips comments and escaped braces.
+    /// of 21 extra braces, wrong on 9 of 9 dropped {. Skips comments and escaped braces; not
+    /// \verb, whose braces and \bgroup count (text mode only; `{\bfseries \verb|}| a } x } b`).
     static func withoutExtraBrace(_ source: String) -> String? {
         let text = source[...]
         var depth = 0, i = text.startIndex
