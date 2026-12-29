@@ -38,6 +38,17 @@ import Testing
     #expect(Repair.prompt(source: "x", error: "!", packages: []).contains("Packages: none"))
 }
 
+/// The rules' repair, shown in the error box before anyone asks, carries the PDF of the check
+/// that it compiles: the box shows the repaired formula typeset without another TeX run.
+@Test func ruleRepairKeepsItsRender() async throws {
+    let eq = Equation(source: #"\hbar + \betta"#, preamble: Equation.defaultPreamble, mode: .display)
+    let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
+    let fix = try #require(try await Repair.ruleRepair(for: eq, error: e))
+    #expect(fix.equation.source == #"\hbar + \beta"#)
+    let pdf = try #require(fix.pdf)
+    #expect(pdf.starts(with: Data("%PDF".utf8)))
+}
+
 /// What has one right answer is fixed by rule, never by the model: pasted environments,
 /// numbering, references, delimiters. Real TeX errors, so the rules see what TeX says.
 @Test func rulesFixWhatHasOneAnswer() async throws {
@@ -282,6 +293,36 @@ import Testing
     // offsets in UTF-16, as NSTextView counts: the emoji is two units
     #expect(Repair.changedRange(from: "😀 \\alpah", to: "😀 \\alpha") == NSRange(location: 7, length: 2))
     #expect(Repair.changedRange(from: "same", to: "same").length == 0)
+}
+
+/// What the error box's fix button says: the whole command the repair touches as it reads
+/// after the repair, struck through only when the repair removes it.
+@Test func fixLabelNamesTheCommandItLeaves() {
+    // "-" marks a label struck through
+    func label(_ old: String, _ new: String) -> String? {
+        Repair.fixLabel(from: old, to: new).map { ($0.removes ? "-" : "") + $0.text }
+    }
+    #expect(label(#"a + \mahcal{P}"#, #"a + \mathcal{P}"#) == #"\mathcal"#)
+    // letters taken out of a name rename it: the new name, not the old one struck
+    #expect(label(#"\hbar + \betta"#, #"\hbar + \beta"#) == #"\beta"#)
+    #expect(label(#"\alphaa + b"#, #"\alpha + b"#) == #"\alpha"#)
+    #expect(label("x^{2}}", "x^{2}") == "-}")
+    #expect(label(#"a \right) b"#, "a  b") == #"-\right)"#)
+    // a brace between letters removed: still a removal, not the word it joins
+    #expect(label("a}b", "ab") == "-}")
+    #expect(label(#"\betaa"#, #"\betaa"#) == nil)
+}
+
+/// Where the error's mark goes once a repair lands: the squiggle settles there.
+@Test func errorSpanIsCarriedThroughTheRepair() {
+    // \betta at 8: the deleted t shrinks it to \beta
+    #expect(Repair.carried(NSRange(location: 8, length: 6), from: #"\hbar + \betta"#, to: #"\hbar + \beta"#) == NSRange(location: 8, length: 5))
+    #expect(Repair.carried(NSRange(location: 4, length: 7), from: #"a + \mahcal{P}"#, to: #"a + \mathcal{P}"#) == NSRange(location: 4, length: 8))
+    // the marked } removed: nothing left
+    #expect(Repair.carried(NSRange(location: 5, length: 1), from: "x^{2}}", to: "x^{2}").length == 0)
+    // a change after the span keeps it, one before moves it
+    #expect(Repair.carried(NSRange(location: 5, length: 1), from: #"\frac{a}{b"#, to: #"\frac{a}{b}"#) == NSRange(location: 5, length: 1))
+    #expect(Repair.carried(NSRange(location: 7, length: 6), from: #"\left( \alpah"#, to: #"\left(\alpah"#) == NSRange(location: 6, length: 6))
 }
 
 /// The model's answers on real formulas (27 Dec corpus eval): it adds content that compiles,

@@ -16,6 +16,9 @@ public enum Repair {
         public let equation: Equation
         /// Written by Apple Intelligence rather than by a rule: front ends say so.
         public let byModel: Bool
+        /// The repaired equation as rendered by the check that it compiles, when kept (the
+        /// rules' repair: the error box shows it typeset).
+        public var pdf: Data? = nil
     }
 
     /// What the model sees for a mode: align rows inside aligned, text inside \text{...}
@@ -98,14 +101,19 @@ public enum Repair {
         try await propose(for: eq, error: error, options: options, model: true)
     }
 
-    /// `model: false`: the rules alone, the same on every Mac (the near-miss tests).
-    static func propose(for eq: Equation, error: TeXError, options: CompileOptions, model: Bool) async throws -> [Proposal] {
-        // rules, a few rounds: unwrapping an environment can uncover a \tag error, and each
-        // round substitutes one missing package's command (6: a cap on TeX runs)
+    /// The rules' repair alone, when they find one that compiles: what `propose` returns first
+    /// without asking the model or guessing, so it can be shown before anyone asks.
+    public static func ruleRepair(for eq: Equation, error: TeXError, options: CompileOptions = CompileOptions()) async throws -> Proposal? {
+        try await ruleRounds(eq, error: error, options: options).fixed
+    }
+
+    /// The rules, a few rounds: unwrapping an environment can uncover a \tag error, and each
+    /// round substitutes one missing package's command (6: a cap on TeX runs). `fixed`: a source
+    /// that compiles. `start`: where the readings and the model start: the person's source, or
+    /// what unwrapping and substitutes alone made of it (one right answer each), never the output
+    /// of a rule that guesses.
+    private static func ruleRounds(_ eq: Equation, error: TeXError, options: CompileOptions) async throws -> (fixed: Proposal?, start: (eq: Equation, error: TeXError)) {
         var current = eq, failure = error
-        // where the readings and the model start: the person's source, or what unwrapping and
-        // substitutes alone made of it (one right answer each), never the output of a rule that
-        // guesses
         var start = (eq: eq, error: error), certainOnly = true
         for _ in 0..<6 {
             let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
@@ -113,13 +121,21 @@ public enum Repair {
                     ?? typoFix(current.source, error: failure.summary, preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")),
                   fixed != current.source else { break }
             current.source = fixed
-            guard let next = try await self.failure(of: current, options: options) else { return [Proposal(equation: current, byModel: false)] }
+            let (pdf, next) = try await compile(current, options: options)
+            guard let next else { return (Proposal(equation: current, byModel: false, pdf: pdf), start) }
             failure = next
             certainOnly = certainOnly && certain != nil
             if certainOnly { start = (current, failure) }
             try Task.checkCancellation()
         }
-        let (eq, error) = start
+        return (nil, start)
+    }
+
+    /// `model: false`: the rules alone, the same on every Mac (the near-miss tests).
+    static func propose(for eq: Equation, error: TeXError, options: CompileOptions, model: Bool) async throws -> [Proposal] {
+        let rules = try await ruleRounds(eq, error: error, options: options)
+        if let fixed = rules.fixed { return [fixed] }
+        let (eq, error) = rules.start
         let pairs = readingCandidates(eq.source, error: error.summary)
         // a double subscript and a \right with no \left read exactly two ways: by rule, both kept
         if error.summary.contains("Double subscript") || strayRight(error.summary), let pair = pairs?.first, pair.count > 1 {
@@ -165,6 +181,49 @@ public enum Repair {
         return NSRange(location: prefix, length: b.count - prefix - suffix)
     }
 
+    /// `range` of `old` as it reads in `new`, one change apart (changedRange): moved by a change
+    /// before it, kept by a change after it, stretched or shrunk by a change touching it
+    /// (\betta's span becomes \beta's). Empty when the change removed it all.
+    public static func carried(_ range: NSRange, from old: String, to new: String) -> NSRange {
+        let written = changedRange(from: old, to: new), removed = changedRange(from: new, to: old)
+        let p = written.location, delta = written.length - removed.length
+        if NSMaxRange(range) <= p { return range }
+        if range.location >= NSMaxRange(removed) { return NSRange(location: range.location + delta, length: range.length) }
+        let start = min(range.location, p), end = max(NSMaxRange(range), NSMaxRange(removed)) + delta
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    /// What a fix button says for the repair `old` -> `new`: the whole command it touches as it
+    /// reads after the repair (\mahcal -> \mathcal only inserts a t), or, when the repair only
+    /// deletes, what it deletes (`removes`: shown struck through). Letters deleted from a
+    /// command's name rename it (\betta -> \beta), so that label is the new name. Long ones cut.
+    public static func fixLabel(from old: String, to new: String) -> (text: String, removes: Bool)? {
+        guard old != new else { return nil }
+        let o = old as NSString, n = new as NSString
+        let written = changedRange(from: old, to: new)
+        var (text, range, removes) = (n, wholeCommand(written, in: n), false)
+        if written.length == 0 {
+            let deleted = changedRange(from: new, to: old)
+            let renamed = wholeCommand(NSRange(location: deleted.location, length: 0), in: n)
+            let letters = o.substring(with: deleted).unicodeScalars.allSatisfy(CharacterSet.letters.contains)
+            if !(letters && renamed.length > 1 && n.character(at: renamed.location) == 0x5C) {
+                (text, range, removes) = (o, deleted, true)
+            }
+        }
+        let flat = text.substring(with: range).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return (flat.count > 28 ? flat.prefix(27) + "…" : flat, removes)
+    }
+
+    /// `range` grown over the letters on both sides and the backslash before them.
+    private static func wholeCommand(_ range: NSRange, in text: NSString) -> NSRange {
+        func letter(_ i: Int) -> Bool { i >= 0 && i < text.length && CharacterSet.letters.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
+        var (start, end) = (range.location, NSMaxRange(range))
+        while letter(start - 1) { start -= 1 }
+        while letter(end) { end += 1 }
+        if start > 0, text.character(at: start - 1) == 0x5C { start -= 1 } // \
+        return NSRange(location: start, length: end - start)
+    }
+
     /// The source without the references TeX could not resolve, if that compiles; nil when
     /// cancelled too.
     public static func withoutReferences(_ eq: Equation, keys: [String], options: CompileOptions = CompileOptions()) async -> Proposal? {
@@ -182,12 +241,17 @@ public enum Repair {
     /// TeX's error for `eq`, nil when it compiles. A cancelled repair (an edit) kills the render
     /// and throws CancellationError: a stopped render is no answer about the source.
     private static func failure(of eq: Equation, options: CompileOptions) async throws -> TeXError? {
+        try await compile(eq, options: options).error
+    }
+
+    /// `failure`, with the PDF when it compiles.
+    private static func compile(_ eq: Equation, options: CompileOptions) async throws -> (pdf: Data?, error: TeXError?) {
         let stop = RenderStop()
         return try await withTaskCancellationHandler {
             try await Task.detached {
-                do { _ = try render(eq, options: options, stop: stop); return nil }
+                do { return (try render(eq, options: options, stop: stop), nil) }
                 catch let cancelled as CancellationError { throw cancelled }
-                catch { return error as? TeXError ?? TeXError(summary: "\(error)", log: "") }
+                catch { return (nil, error as? TeXError ?? TeXError(summary: "\(error)", log: "")) }
             }.value
         } onCancel: { stop.stop() }
     }
