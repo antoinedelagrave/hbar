@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// What the error box offers when no rule's Fix applies, under the reason: a text button that
-/// names what will run (HIG generative-ai.md:16), Apple Intelligence's symbol only when the
-/// model is asked. While it works it says so (generative-ai.md:38-39), from 150 ms on: a rule
-/// answers at once and the model in 0.25-0.7 s, and a shorter flash would flicker; the symbol's
-/// two subcircles swing through each other (SwingingLogo). Under Reduce Motion it stays still.
-struct RepairLink: View {
+/// What the error box offers when no rule's Fix applies, under the reason: a chip like Accept
+/// and Revert, naming what will run (HIG generative-ai.md:16), Apple Intelligence's symbol only
+/// when the model is asked. While it works the title stays (the box keeps its size) and the symbol's two
+/// subcircles swing through each other (SwingingLogo), from 150 ms on: a rule answers at once
+/// and the model in 0.25-0.7 s, and a shorter flash would flicker. VoiceOver hears that it
+/// works (generative-ai.md:38-39). Under Reduce Motion the symbol stays still.
+struct RepairChip: View {
     let working: Bool
     /// The model is asked (a TeX error); else a rule (the references removed).
     let model: Bool
@@ -13,10 +14,7 @@ struct RepairLink: View {
     @ViewState private var showsWork = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var title: String {
-        model ? (showsWork ? "Repairing with Apple Intelligence…" : "Repair with Apple Intelligence")
-            : (showsWork ? "Removing the references…" : "Remove the references")
-    }
+    private var title: String { model ? "Repair with Apple Intelligence" : "Remove the references" }
 
     var body: some View {
         Button(action: action) {
@@ -26,8 +24,9 @@ struct RepairLink: View {
                 Text(title)
             }
         }
-        .buttonStyle(.link)
+        .buttonStyle(Chip(selected: true)) // a link read as the reason's text (color.md:10)
         .disabled(working)
+        .accessibilityLabel(showsWork ? (model ? "Repairing with Apple Intelligence" : "Removing the references") : title)
         .task(id: working) {
             guard working else { showsWork = false; return }
             try? await Task.sleep(for: .milliseconds(150))
@@ -39,9 +38,9 @@ struct RepairLink: View {
 
 /// Apple Intelligence's symbol; running, its two subcircles swing through each other (logo,
 /// circle, logo, every 1.2 s), drawn as `Subcircles` in the symbol's own frame.
-private struct SwingingLogo: View {
+struct SwingingLogo: View {
     let running: Bool
-    /// The symbol's side next to the link's text.
+    /// The symbol's side next to the chip's text.
     static let side = 13.0
 
     var body: some View {

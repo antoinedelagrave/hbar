@@ -3,7 +3,7 @@ import HbarCore
 import SwiftUI
 
 extension Model {
-    /// The repair link under the reason, while a rule or the model can help and no repair waits
+    /// The repair chip under the reason, while a rule or the model can help and no repair waits
     /// (`working` while it runs; `model`: a TeX error, which the model is asked about); nil hides it.
     var repairOffer: (working: Bool, model: Bool)? {
         guard repair == nil, let problem = repairable?.problem, repairNote == nil, openError == nil else { return nil }
@@ -149,7 +149,7 @@ private extension View {
 /// The error box's content (BoxLayer places it), after Antidote: the fix itself as a button
 /// (the rules' repair, in green: what it writes, or what it removes struck through) and Fix
 /// beside it; under a hairline, why it is an error, in a sentence (Explain; TeX's own text in
-/// the tooltip), and, when no Fix applies, the repair link. After a repair by the model or a
+/// the tooltip), and, when no Fix applies, the repair chip. After a repair by the model or a
 /// reading: Accept and the way back (generative-ai.md:34), and who wrote it.
 struct ErrorBox: View {
     let model: Model
@@ -183,14 +183,15 @@ struct ErrorBox: View {
     private var topRow: AnyView? {
         if let repair = model.repair {
             return AnyView(HStack(spacing: 6) {
+                // the chips share the row: it is as wide as the line under it, with no gap
                 Group {
-                    Button("Accept", action: model.acceptRepair)
+                    Button(action: model.acceptRepair) { Text("Accept").frame(maxWidth: .infinity) }
                         .help("Keep the repair. Check it first: a repair that compiles can still be wrong.")
                     if repair.proposals.count > 1 {
-                        Button("Other", action: model.showOtherRepair)
+                        Button(action: model.showOtherRepair) { Text("Other").frame(maxWidth: .infinity) }
                             .help("The source reads two ways: show the other repair")
                     }
-                    Button("Revert", action: model.revertRepair)
+                    Button(action: model.revertRepair) { Text("Revert").frame(maxWidth: .infinity) }
                         .help("Back to: " + repair.original.prefix(80) + (repair.original.count > 80 ? "…" : ""))
                 }
                 .buttonStyle(Chip(selected: true))
@@ -266,7 +267,7 @@ struct ErrorBox: View {
                     // the reason, then what to do about it (layout.md:10); the Fix, when there is
                     // one, already says it
                     if model.quickFixLabel == nil, let offer = model.repairOffer {
-                        RepairLink(working: offer.working, model: offer.model, action: model.startRepair)
+                        RepairChip(working: offer.working, model: offer.model, action: model.startRepair)
                             .padding(.top, 6)
                     }
                 }
