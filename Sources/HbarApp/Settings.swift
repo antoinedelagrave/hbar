@@ -278,16 +278,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var general: some View {
         field("Startup", symbol: "arrow.up.forward.app") {
-            Button { model.setOpensAtLogin(!model.opensAtLogin) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: model.opensAtLogin ? "checkmark.square.fill" : "square")
-                    Text("Open at login")
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hoverText()
-            .checkbox("Open at login", isOn: model.opensAtLogin) { model.setOpensAtLogin(!model.opensAtLogin) }
+            Checkbox(title: "Open at login", isOn: model.opensAtLogin) { model.setOpensAtLogin(!model.opensAtLogin) }
             .disabled(!model.isAppBundle)
         } status: {
             if let note = model.loginNote ?? (model.isAppBundle ? nil : "Only for Hbar.app (./make-app.sh builds it)") {
@@ -295,16 +286,7 @@ struct SettingsView: View {
             }
         }
         field("Dock", symbol: "dock.rectangle") {
-            Button { model.showsInDock.toggle() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: model.showsInDock ? "checkmark.square.fill" : "square")
-                    Text("Show in Dock")
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hoverText()
-            .checkbox("Show in Dock", isOn: model.showsInDock) { model.showsInDock.toggle() }
+            Checkbox(title: "Show in Dock", isOn: model.showsInDock) { model.showsInDock.toggle() }
         } status: { EmptyView() }
         field("Shortcut", symbol: "command") {
             ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
@@ -372,16 +354,7 @@ struct SettingsView: View {
             // 20 pt down to the options (8 between them): the header reads as its own block
             .padding(.bottom, 12)
             field("Repair", symbol: "bandage") {
-                Button { model.usesAI.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.usesAI ? "checkmark.square.fill" : "square")
-                        Text("Use Apple Intelligence")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverText()
-                .checkbox("Use Apple Intelligence", isOn: model.usesAI) { model.usesAI.toggle() }
+                Checkbox(title: "Use Apple Intelligence", isOn: model.usesAI) { model.usesAI.toggle() }
             } status: { EmptyView() }
             field("Setup", symbol: "switch.2") {
                 // Apple Intelligence lives in the Siri pane on macOS 27
@@ -510,16 +483,7 @@ struct SettingsView: View {
         }
         field("Math font", symbol: "function") {
             VStack(alignment: .leading, spacing: 4) {
-                Button { model.setSeparateMathFont(!options.separateMathFont) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: options.separateMathFont ? "checkmark.square.fill" : "square")
-                        Text("Choose separately")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverText()
-                .checkbox("Choose separately", isOn: options.separateMathFont) { model.setSeparateMathFont(!options.separateMathFont) }
+                Checkbox(title: "Choose separately", isOn: options.separateMathFont) { model.setSeparateMathFont(!options.separateMathFont) }
                 if options.separateMathFont {
                     FontPicker(title: model.fonts?.mathFamily(tex: options.mathFont) ?? (options.mathFont.isEmpty ? "From the preamble" : options.mathFont),
                                choices: model.fonts?.math.map(\.family) ?? [], open: $openPicker, id: "math") { family in
@@ -616,10 +580,13 @@ struct SettingsView: View {
     }
 }
 
-extension View {
-    /// The hand-drawn checkboxes (a square symbol and a label in a plain button) as VoiceOver
-    /// should read them: a checkbox with its state, not a bare button.
-    func checkbox(_ title: String, isOn: Bool, toggle: @escaping () -> Void) -> some View {
-        accessibilityRepresentation { Toggle(title, isOn: Binding(get: { isOn }, set: { _ in toggle() })) }
+/// A native checkbox (toggles.md:55: a single setting that can be on or off) driven by an action,
+/// for settings that apply through the model (a login item, a font choice) rather than a binding.
+struct Checkbox: View {
+    let title: String
+    let isOn: Bool
+    let toggle: () -> Void
+    var body: some View {
+        Toggle(title, isOn: Binding(get: { isOn }, set: { _ in toggle() })).toggleStyle(.checkbox)
     }
 }
