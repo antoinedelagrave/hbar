@@ -200,7 +200,7 @@ enum SettingsPane: String, CaseIterable {
         case .general: "gearshape"
         case .compilation: "hammer"
         case .fonts: "textformat"
-        // before macOS 26, no Apple Intelligence symbol
+        // before macOS 15, no Apple Intelligence symbol
         case .intelligence: NSImage(systemSymbolName: "apple.intelligence", accessibilityDescription: nil) != nil ? "apple.intelligence" : "sparkles"
         }
     }
@@ -311,7 +311,7 @@ struct SettingsView: View {
         } status: { EmptyView() }
     }
 
-    /// Apple Intelligence and Hbar's use of it: the state beside the repair glyph, Hbar's own
+    /// Apple Intelligence and Hbar's use of it: the state beside Apple Intelligence's symbol, Hbar's own
     /// switch, the way to the system's switch (settings.md:24; a copy of it would be redundant,
     /// :14), and where the model runs (generative-ai.md:20, 22).
     @ViewBuilder private var intelligence: some View {
@@ -365,7 +365,7 @@ struct SettingsView: View {
                                               removal: AnyTransition(.blurReplace).animation(.easeIn(duration: 0.12)))
     }
 
-    /// Apple Intelligence's symbol (sparkles before macOS 26), in the text colour only while Hbar
+    /// Apple Intelligence's symbol (sparkles before macOS 15), in the text colour only while Hbar
     /// uses it, dim otherwise. The colour grows from the centre out past the corners behind a
     /// soft edge when Repair is switched on, and shrinks back into the centre when off; under
     /// Reduce Motion it fades instead (accessibility.md:96).

@@ -6,7 +6,7 @@ extension Model {
     /// The repair chip under the reason, while a rule or the model can help and no repair waits
     /// (`working` while it runs; `model`: a TeX error, which the model is asked about); nil hides it.
     var repairOffer: (working: Bool, model: Bool)? {
-        guard repair == nil, let problem = repairable?.problem, repairNote == nil, openError == nil else { return nil }
+        guard repair == nil, !checkingRules, let problem = repairable?.problem, repairNote == nil, openError == nil else { return nil }
         if case .unresolved = problem { return (repairing, false) }
         return (repairing, true)
     }
@@ -100,7 +100,8 @@ struct BoxLayer: View {
 
 /// The box under the token, its start at the token's start (`right`) or its end at the token's
 /// end, then moved as little as keeps it in the panel, and no wider than the panel: a long fix
-/// shortens instead of running off the edge.
+/// shortens instead of running off the edge. Above the token when it does not fit under it
+/// (a short preview), else held at the panel's bottom.
 private struct BoxPlacement: Layout {
     let token: CGRect
     let right: Bool
@@ -117,8 +118,35 @@ private struct BoxPlacement: Layout {
         let room = max(0, bounds.width - 2 * Self.margin)
         let width = min(box.sizeThatFits(.unspecified).width, room)
         let x = min(max(right ? token.minX : token.maxX - width, Self.margin), Self.margin + room - width)
-        box.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + token.maxY + gap),
+        let height = box.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        let bottom = bounds.height - Self.margin
+        let below = token.maxY + gap, above = token.minY - gap - height
+        let y = below + height <= bottom ? below : above >= Self.margin ? above : max(Self.margin, bottom - height)
+        box.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
                   proposal: ProposedViewSize(width: width, height: nil))
+    }
+}
+
+/// Its subviews side by side, all as wide as the widest one's ideal, filling the width they
+/// are given: a row of chips that never cuts a label to share the width equally.
+private struct EqualWidths: Layout {
+    let spacing: Double
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = ideals.map(\.width).max() ?? 0
+        let gaps = spacing * Double(max(0, subviews.count - 1))
+        return CGSize(width: proposal.width ?? widest * Double(subviews.count) + gaps,
+                      height: ideals.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let gaps = spacing * Double(max(0, subviews.count - 1))
+        let cell = max(0, (bounds.width - gaps) / Double(max(1, subviews.count)))
+        for (i, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + Double(i) * (cell + spacing), y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: cell, height: bounds.height))
+        }
     }
 }
 
@@ -161,7 +189,7 @@ struct ErrorBox: View {
     static let typesetWidth = 140.0
     /// Shrunk below this (15 pt type to 9 pt), the typeset fix is left out: unreadable.
     static let readableScale = 0.6
-    /// The top row's height, the fix cell's and the capsules' alike.
+    /// The top row's height, the fix cell's and the chips' alike.
     static let rowHeight = 30.0
 
     var body: some View {
@@ -182,8 +210,9 @@ struct ErrorBox: View {
 
     private var topRow: AnyView? {
         if let repair = model.repair {
-            return AnyView(HStack(spacing: 6) {
-                // the chips share the row: it is as wide as the line under it, with no gap
+            return AnyView(EqualWidths(spacing: 6) {
+                // the chips share the row, each as wide as the widest label: never cut, whatever
+                // the line under them
                 Group {
                     Button(action: model.acceptRepair) { Text("Accept").frame(maxWidth: .infinity) }
                         .help("Keep the repair. Check it first: a repair that compiles can still be wrong.")

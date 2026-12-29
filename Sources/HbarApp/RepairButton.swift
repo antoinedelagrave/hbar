@@ -24,7 +24,8 @@ struct RepairChip: View {
                 Text(title)
             }
         }
-        .buttonStyle(Chip(selected: true)) // a link read as the reason's text (color.md:10)
+        .buttonStyle(Chip(selected: true)) // a chip: link styling read as the reason's text (color.md:10)
+        .font(Theme.ui) // Accept's and Revert's size, not the reason's
         .disabled(working)
         .accessibilityLabel(showsWork ? (model ? "Repairing with Apple Intelligence" : "Removing the references") : title)
         .task(id: working) {
@@ -44,19 +45,27 @@ struct SwingingLogo: View {
     static let side = 13.0
 
     var body: some View {
-        let symbol = Image(systemName: "apple.intelligence").resizable().scaledToFit()
         Group {
             if running {
-                TimelineView(.animation) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-                    Subcircles(amplitude: cos(2 * .pi * t))
-                        .stroke(style: StrokeStyle(lineWidth: Subcircles.line * Self.side, lineCap: .round, lineJoin: .round))
-                }
+                Swing()
             } else {
-                symbol
+                Image(systemName: "apple.intelligence").resizable().scaledToFit()
             }
         }
         .frame(width: Self.side, height: Self.side)
+    }
+
+    /// Timed from its own start (a new view each time the work starts), so the swing leaves
+    /// the still symbol from the logo, not from wherever the clock was.
+    private struct Swing: View {
+        @ViewState private var start = Date()
+        var body: some View {
+            TimelineView(.animation) { context in
+                let t = context.date.timeIntervalSince(start) / 1.2
+                Subcircles(amplitude: cos(2 * .pi * t))
+                    .stroke(style: StrokeStyle(lineWidth: Subcircles.line * SwingingLogo.side, lineCap: .round, lineJoin: .round))
+            }
+        }
     }
 }
 

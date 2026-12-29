@@ -226,8 +226,8 @@ struct CodeEditor: NSViewRepresentable {
             onEdit?()
         }
 
-        /// The span lit in the glyph's top colour, turning to its bottom one as it fades out
-        /// over a second: the eye finds what the repair wrote (HIG generative-ai.md:16, 34).
+        /// The span lit in the fix's green, fading out over a second: the eye finds what the
+        /// repair wrote (HIG generative-ai.md:16, 34).
         /// A fade, not a motion: the same under Reduce Motion. Rendering attributes, not the
         /// text storage: no undo step, no restyle.
         @MainActor func flash(_ mark: EditorMark, in tv: NSTextView) {

@@ -116,11 +116,17 @@ Each line: the class, where it hides, what guards it now.
   while an edit waits for its render). Manual: name the setting under which they differ.
 - UI: cite the HIG page (`docs/hig/`, a local copy of Apple's Human Interface Guidelines, not
   in git); judge crispness at 1x; Esc cancels the current action before it closes; hand-drawn
-  controls carry an accessibility representation; an async action runs once at a time. Manual:
-  headless probes do not drive `onTapGesture` or the accessibility tree.
+  controls carry an accessibility representation; an async action runs once at a time, and
+  Esc or closing the view that started it cancels it (a result landing behind a closed box);
+  a view kept inside its container is checked on all four edges at the smallest sizes the
+  grips allow; a layout is checked under every text it can hold, the shortest companion first
+  (equal-share chips were cut under a short line). Manual: headless probes click Buttons
+  (`NSApp.postEvent` mouseDown and mouseUp at window coordinates) but do not drive
+  `onTapGesture` or the accessibility tree.
 - Docs: README to-dos the change completes, struck lines that contradict what shipped, open
   bug lines, GIF alt text against its frames, a demo GIF older than the UI it shows, private
-  wording in public files. Manual.
+  wording in public files, and after a removal or rename a grep of the old names over Sources
+  (comments kept naming deleted types). Manual.
 - Commits: one logical change each, a short subject, `Fixes: <12-char sha> ("subject")` when
   the bug came from a known commit.
 
@@ -146,7 +152,7 @@ A change's verdict is decided before its code, so reviews end instead of repeati
 2. One fresh review per change. Each finding is sorted by what it does to the person: a wrong
    answer, or one worse than before, is fixed with a test that fails first; "no repair" or a rare
    degraded answer is a known limit, one line in the project doc, fixed only when the fix
-   deletes code or is one line.
+   deletes code or is one line, or comes with the fix of a wrong answer.
 3. Fixes from a review get a second review only when they add code to a path the table above
    marks for a fresh review, and that review covers the fixes' diff alone. Findings in the fixes
    themselves mean the design is producing them: ask whether the code should exist before

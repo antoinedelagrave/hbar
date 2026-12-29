@@ -84,9 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.contentView = backdrop(around: host)
         panel.delegate = self
         panel.onClose = { [weak self] in self?.close() }
-        // Esc closes the error box before the panel (HIG: Esc cancels the current action)
+        // Esc stops a repair, then closes the error box, then the panel (HIG keyboards.md:28:
+        // Esc cancels the current action)
         panel.dismissFirst = { [weak self] in
-            guard let self, model.boxAnchor != nil else { return false }
+            guard let self else { return false }
+            if model.repairing { model.cancelRepair(); return true }
+            guard model.boxAnchor != nil else { return false }
             model.closeBox()
             return true
         }
@@ -425,15 +428,18 @@ final class Model {
     var errorSpan: EditorSpan?
     /// The failed render's `TeXError.undefined`, read with `error` only.
     var errorUndefined: (name: String, macro: String?)?
-    /// What the Repair button would work on: the render that failed (when a rule or the model
-    /// can try), or references that printed ??; nil hides the button.
+    /// What the repair chip would work on: the render that failed (when a rule or the model
+    /// can try), or references that printed ??; nil hides the chip.
     var repairable: (job: Job, problem: Problem)?
     enum Problem { case error(TeXError), unresolved([String]) }
-    /// A repair is being asked for (`startRepair`); a new job cancels it.
+    /// A repair is being asked for (`startRepair`); a new job, Esc or closing the box cancels it.
     var repairing = false
     private var repairTask: (job: Job, task: Task<Void, Never>)?
+    /// The rules are looking for the shown error's Fix (render): the box offers no repair until
+    /// they answer, so the chip is not replaced by a Fix a moment later.
+    var checkingRules = false
     /// Apple Intelligence could run at the last render: without it, nothing in the panel looks
-    /// like AI (no repair capsule).
+    /// like AI (no repair chip).
     var aiReady = false
     /// A repaired source in the editor, waiting for Accept or Revert.
     var repair: PendingRepair?
@@ -452,7 +458,7 @@ final class Model {
     /// The span the shown repair wrote, or around what it deleted, for the source editor to flash.
     var repairMark: EditorMark?
     /// The error box is open under this rectangle on screen (the underlined token, or the
-    /// indicator); BoxLayer draws it. Closed by an edit, Esc, a click outside, or Accept.
+    /// indicator); BoxLayer draws it. Closed by an edit, Esc, a click outside, Fix or Accept.
     var boxAnchor: NSRect?
     /// The box itself, for the panel to tell a click in it from a click outside.
     @ObservationIgnored let boxView = AnchorView()
@@ -492,7 +498,17 @@ final class Model {
         boxAnchor = rect
     }
 
-    func closeBox() { pinBox(at: nil) }
+    /// Closing the box stops the repair it started: it would land unseen.
+    func closeBox() {
+        cancelRepair()
+        pinBox(at: nil)
+    }
+
+    func cancelRepair() {
+        repairTask?.task.cancel()
+        repairTask = nil
+        repairing = false
+    }
 
     /// The error's token is in the source's visible part (CodeEditor reports it).
     var errorInView = true
@@ -670,11 +686,8 @@ final class Model {
     func render(_ job: Job) async {
         openError = nil // the job changed: a new action
         repairNote = nil
-        if let running = repairTask, running.job != job { // edited: the repair is for an old source
-            running.task.cancel()
-            repairTask = nil
-            repairing = false
-        }
+        checkingRules = false
+        if let running = repairTask, running.job != job { cancelRepair() } // edited: the repair is for an old source
         guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; errorSpan = nil; repairable = nil; quickFix = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
@@ -709,8 +722,10 @@ final class Model {
                 // on the card, and only the source is applied
                 var plain = job.equation
                 plain.background = nil
+                checkingRules = true
                 let fix = try? await Repair.ruleRepair(for: plain, error: tex, options: job.options)
                 guard !Task.isCancelled else { return }
+                checkingRules = false
                 quickFix = fix.map { (job, $0) }
             } else {
                 repairable = nil
@@ -1085,7 +1100,8 @@ struct EditorView: View {
                 }
                 .padding(8)
                 .onDrag { model.dragItem() }
-            } else {
+            } else if model.error == nil {
+                // a failed source keeps the preview empty: the error is in the editor
                 hint("The equation appears here. Drag it into your slides")
             }
         }
