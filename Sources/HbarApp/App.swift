@@ -572,7 +572,7 @@ final class Model {
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
     /// (preamble, background, box heights) is not a setting.
-    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock }
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard }
 
     func resetSettings() {
         options = CompileOptions()
@@ -580,6 +580,11 @@ final class Model {
         if opensAtLogin { setOpensAtLogin(false) }
         usesAI = true
         showsInDock = true
+        editorScheme = .standard
+    }
+    /// The editors' colours (General). Saved.
+    var editorScheme = EditorScheme.named(UserDefaults.standard.string(forKey: "editorScheme")) {
+        didSet { UserDefaults.standard.set(editorScheme.name, forKey: "editorScheme") }
     }
     /// A Dock icon (and the App menu while active) besides the menu bar one; off, Hbar is a
     /// menu bar app only. On by default: the system may hide the menu bar icon
@@ -996,8 +1001,8 @@ struct EditorView: View {
                 }
             }
             if model.showPreamble {
-                CodeEditor(text: $model.preamble)
-                    .card()
+                CodeEditor(text: $model.preamble, scheme: model.editorScheme)
+                    .card(model.editorScheme)
                     .frame(height: preambleHeight)
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
@@ -1005,9 +1010,10 @@ struct EditorView: View {
             CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark, tint: model.errorSpan,
                        flowing: model.repairing, lit: model.boxAnchor != nil, onTintClick: { model.pinBox(at: $0) },
                        onTintHover: { model.hover(token: $0) }, onTintVisible: { model.errorVisible($0) },
-                       onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() })
+                       onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() },
+                       scheme: model.editorScheme)
                 .overlay { if model.source.isEmpty { hint(modeHint) } }
-                .card()
+                .card(model.editorScheme)
                 .frame(height: sourceHeight)
                 .overlay(alignment: .bottom) { ResizeGrip(height: $sourceHeight) }
         }
@@ -1117,9 +1123,9 @@ struct EditorView: View {
 }
 
 private extension View {
-    /// Editor on the theme's card colour.
-    func card() -> some View {
-        padding(4).cardBackground(radius: 6)
+    /// Editor on its scheme's background.
+    func card(_ scheme: EditorScheme) -> some View {
+        padding(4).cardBackground(radius: 6, fill: Color(nsColor: scheme.background))
     }
 }
 

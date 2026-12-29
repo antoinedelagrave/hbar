@@ -31,6 +31,8 @@ struct CodeEditor: NSViewRepresentable {
     var reveal = 0
     /// The person edited the text (not a replacement from the binding).
     var onEdit: (() -> Void)?
+    /// The colours of the text (the card behind it is the caller's).
+    var scheme = EditorScheme.standard
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -49,8 +51,10 @@ struct CodeEditor: NSViewRepresentable {
         tv.isContinuousSpellCheckingEnabled = false
         tv.drawsBackground = false
         tv.font = Theme.code
+        tv.insertionPointColor = scheme.text
         tv.textContainerInset = NSSize(width: 2, height: 6)
         tv.delegate = context.coordinator
+        context.coordinator.scheme = scheme
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
         context.coordinator.watchClicks(on: tv)
@@ -66,6 +70,13 @@ struct CodeEditor: NSViewRepresentable {
         (context.coordinator.text, context.coordinator.onTintClick, context.coordinator.onEdit) = ($text, onTintClick, onEdit)
         (context.coordinator.onTintHover, context.coordinator.onTintVisible, context.coordinator.onScroll) = (onTintHover, onTintVisible, onScroll)
         replaceText(in: tv)
+        if scheme != context.coordinator.scheme, let storage = tv.textStorage {
+            context.coordinator.scheme = scheme
+            tv.insertionPointColor = scheme.text
+            storage.beginEditing()
+            context.coordinator.style(storage)
+            storage.endEditing()
+        }
         // after the text it lies in
         if let mark, mark.id != context.coordinator.flashed {
             context.coordinator.flash(mark, in: tv)
@@ -95,6 +106,7 @@ struct CodeEditor: NSViewRepresentable {
         /// render ("") during later updates, so a replacement looked like an edit.
         var text: Binding<String>
         init(text: Binding<String>) { self.text = text }
+        var scheme = EditorScheme.standard
         /// The last mark flashed, and its fade while it runs.
         var flashed: UUID?
         private var fade: Task<Void, Never>?
@@ -335,10 +347,15 @@ struct CodeEditor: NSViewRepresentable {
         func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
                          range _: NSRange, changeInLength _: Int) {
             guard mask.contains(.editedCharacters) else { return }
+            style(storage)
+        }
+
+        /// Attributes only: no undo step. Called inside an edit, or alone on a new scheme.
+        func style(_ storage: NSTextStorage) {
             let all = NSRange(location: 0, length: storage.length)
-            storage.setAttributes([.font: Theme.code, .foregroundColor: NSColor.textColor], range: all)
+            storage.setAttributes([.font: Theme.code, .foregroundColor: scheme.text], range: all)
             for (range, kind) in LaTeXSyntax.tokens(in: storage.string) {
-                storage.addAttribute(.foregroundColor, value: Theme.syntax(kind), range: range)
+                storage.addAttribute(.foregroundColor, value: scheme.syntax(kind), range: range)
                 if kind == .comment { storage.addAttribute(.font, value: Theme.codeItalic, range: range) }
             }
         }

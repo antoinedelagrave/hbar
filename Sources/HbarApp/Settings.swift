@@ -270,6 +270,14 @@ struct SettingsView: View {
         field("Dock", symbol: "dock.rectangle") {
             Checkbox(title: "Show in Dock", isOn: model.showsInDock) { model.showsInDock.toggle() }
         } status: { EmptyView() }
+        // a pop-up: a flat list of exclusive choices, space-efficient, growing (pop-up-buttons.md:11, :14)
+        field("Editor", symbol: "paintpalette") {
+            Picker("Editor colours", selection: $model.editorScheme) {
+                ForEach(EditorScheme.all) { Text($0.name).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        } status: { EmptyView() }
         field("Shortcut", symbol: "command") {
             ShortcutRecorder(shortcut: model.shortcut, recording: $model.recordingShortcut) { model.shortcut = $0 }
         } status: {
