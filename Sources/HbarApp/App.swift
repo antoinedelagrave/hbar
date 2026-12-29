@@ -735,10 +735,12 @@ final class Model {
         return (image, CGSize(width: image.size.width * k, height: image.size.height * k))
     }
 
+    /// The rules' fix, written at once (Antidote) and the box closed: ⌘Z takes it back. Only a
+    /// repair by the model or a reading waits for Accept or Revert (HIG generative-ai.md:10, :34).
     func applyQuickFix() {
         guard let (fixJob, proposal) = quickFix, fixJob == job, !repairing else { return }
-        if let anchor = boxAnchor { pinBox(at: anchor) }
-        land([proposal])
+        write(proposal.equation.source)
+        closeBox()
     }
 
     /// Asks the rules, then the on-device model, for a source that compiles and puts it in the
@@ -780,8 +782,14 @@ final class Model {
     private func land(_ proposals: [Repair.Proposal]) {
         let pending = PendingRepair(original: source, proposals: proposals)
         repair = pending
-        source = pending.fixed
-        repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
+        write(pending.fixed)
+    }
+
+    /// A repair in the editor, its change flashed.
+    private func write(_ fixed: String) {
+        let original = source
+        source = fixed
+        repairMark = EditorMark(range: Repair.changedRange(from: original, to: fixed))
         // the old error goes now: the fix compiled, and its own render waits for the debounce
         error = nil
         errorSpan = nil
