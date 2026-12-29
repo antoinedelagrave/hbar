@@ -356,7 +356,13 @@ struct SettingsView: View {
                 .disabled(availability == .needsNewerMacOS || availability == .notEligible)
             } status: { EmptyView() }
             field("Privacy", symbol: "hand.raised") {
-                Text("Runs locally on this Mac. No servers.").foregroundStyle(Theme.textMuted)
+                // the model Hbar calls, in Apple's words (the framework's documentation)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Runs locally on this Mac. No servers.").foregroundStyle(Theme.textMuted)
+                    Link("Foundation Models", destination: URL(string: "https://developer.apple.com/documentation/foundationmodels")!)
+                        .foregroundStyle(Color(nsColor: .linkColor)) // the pane's text colour would hide it (color.md:91)
+                        .help("Apple's documentation of the on-device model Hbar uses")
+                }
             } status: { EmptyView() }
         }
         // back from System Settings, Hbar becomes active again: the state may have changed
