@@ -24,10 +24,17 @@ enum Theme {
     /// text background): both above 4.5:1 on the cards and the glass, where systemRed falls to
     /// 3.2:1 in light mode.
     static let error = Color(nsColor: errorRed)
-    /// Behind the source TeX stopped at: the error red at 20%, where every syntax colour a
-    /// token can have stays at 4.5:1 or more (brackets in dark mode: 4.5; comments fall to 3.4:1
-    /// there, but TeX never stops on a comment).
-    static let errorSpan = errorRed.withAlphaComponent(0.2)
+    /// A fix the error box offers (the green of Antidote's corrections): on its own 10% cell,
+    /// 5.1:1 in light mode (systemGreen is 2.2:1 on white), 6.8:1 in dark (on #1E1E1E).
+    static let fix = Color(nsColor: fixGreen)
+    /// The same green for layers: the squiggle turns it as the fix lands.
+    static let fixGreen = adaptive(light: 0x2B7330, dark: 0x81C784)
+    /// Under the source TeX stopped at: a line in the error red, which keeps 4.5:1 on the cards
+    /// (3:1 is the bar for a mark that is not text) and leaves the token's own colour alone.
+    static let errorLine = errorRed
+    /// Behind that source while the pointer is on it or its box is open: the error red at 15%,
+    /// lighter than the 20% where every syntax colour still kept 4.5:1 (b7ef46f).
+    static let errorSpan = errorRed.withAlphaComponent(0.15)
     private static let errorRed = adaptive(light: 0xA51C30, dark: 0xE0707C)
 
     /// Winc's syntax slots (keyword, type, number, comment, function; brackets in its muted text):

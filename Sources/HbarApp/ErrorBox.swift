@@ -1,0 +1,262 @@
+import AppKit
+import HbarCore
+import SwiftUI
+
+extension Model {
+    /// What the repair capsule offers: Accept for a repair in the editor, else Repair while it
+    /// can help; nil hides it.
+    var repairPhase: RepairButton.Phase? {
+        if repair != nil { return .accept }
+        guard repairable != nil, repairNote == nil, openError == nil else { return nil }
+        return repairing ? .working : .offer
+    }
+
+    /// A TeX or reopen error (red), or the references that print ?? (muted).
+    var issueMessage: (text: String, isError: Bool)? {
+        if let error = openError ?? error ?? (hotKeyFailed ? "\(shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
+            return (error, true)
+        }
+        if case .unresolved(let keys)? = repairable?.problem {
+            // compiles, but a single equation has nothing to refer to: TeX prints ??
+            return ("Unresolved: \(keys.joined(separator: ", "))", false)
+        }
+        return nil
+    }
+
+    /// Something to say and no underlined token to open it from: a message with no place in the
+    /// source (hidden until asked), an error whose token is scrolled out of view, or a repair
+    /// waiting for Accept or Revert after the box closed.
+    var indicatorShown: Bool { (issueMessage != nil || repair != nil) && (errorSpan == nil || !errorInView) && boxAnchor == nil }
+}
+
+/// Opens the error box from the preview's corner, for what has no place in view in the source:
+/// an error scrolled away is brought into view first, and the box opens at it.
+struct IssueIndicator: View {
+    let model: Model
+    @ViewState private var anchor = AnchorView()
+
+    var body: some View {
+        let isError = model.repair == nil && model.issueMessage?.isError == true
+        let offView = model.errorSpan != nil && !model.errorInView
+        Button { offView ? model.revealError() : model.pinBox(at: anchor.screenFrame) } label: {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(isError ? Theme.error : Theme.textMuted)
+        }
+        .buttonStyle(.borderless)
+        .background(AnchorReader(view: anchor))
+        .help(offView ? "Show the error" : model.repair != nil ? "Show the repair" : "Show the message")
+        .accessibilityLabel(offView ? "Show the error" : model.repair != nil ? "Show the repair" : "Show the message")
+    }
+}
+
+/// A view's frame on screen, for a SwiftUI control to anchor the error box at itself; and the
+/// way back, from screen to the view's own (SwiftUI's) coordinates.
+final class AnchorView: NSView {
+    override var isFlipped: Bool { true }
+    // it only measures: clicks go to what is drawn under or over it (one laid over the whole
+    // panel took every click, the Quit button's too)
+    override func hitTest(_: NSPoint) -> NSView? { nil }
+    var screenFrame: NSRect? { window.map { $0.convertToScreen(convert(bounds, to: nil)) } }
+    func local(_ screen: NSRect) -> CGRect? { window.map { convert($0.convertFromScreen(screen), from: nil) } }
+}
+
+private struct AnchorReader: NSViewRepresentable {
+    let view: AnchorView
+    func makeNSView(context _: Context) -> AnchorView { view }
+    func updateNSView(_: AnchorView, context _: Context) {}
+}
+
+/// The error box inside the panel, right under the squiggled token and aligned with its start
+/// (Antidote's boxes), or with its end near the panel's right edge. Over the panel's whole
+/// content, so the box can leave the editor; only the box takes clicks.
+struct BoxLayer: View {
+    let model: Model
+    @ViewState private var space = AnchorView()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Below the token's line: clear of the squiggle's trough.
+    static let gap = 4.0
+    /// The widest the box gets: the reason's width and its paddings.
+    static let widest = ErrorBox.reasonWidth + 20
+
+    var body: some View {
+        GeometryReader { geo in
+            if let anchor = model.boxAnchor, let span = space.local(anchor) {
+                // held by the edge aligned with the token, so it can grow without moving it
+                let right = span.minX + Self.widest <= geo.size.width
+                let edge = right ? span.minX : span.maxX
+                ErrorBox(model: model)
+                    .boxCard()
+                    .background(AnchorReader(view: model.boxView))
+                    .onHover { model.hover(box: $0) }
+                    .onDisappear { model.hover(box: false) }
+                    .frame(width: right ? max(0, geo.size.width - edge) : edge, alignment: right ? .topLeading : .topTrailing)
+                    .offset(x: right ? edge : 0, y: span.maxY + Self.gap)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: right ? .topLeading : .topTrailing)))
+            }
+        }
+        .background(AnchorReader(view: space))
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.boxAnchor)
+    }
+}
+
+/// Wraps its content at `width` and is as wide as what it wrapped to: a short reason keeps the
+/// box small (a maxWidth frame fills the whole width whatever the text).
+private struct Capped: Layout {
+    let width: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? width, width), height: nil)) ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+private extension View {
+    /// A solid card with a hairline and a soft shadow (Antidote's boxes): it sits over code,
+    /// which showed through glass behind its words.
+    func boxCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return background(Theme.card, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+    }
+}
+
+/// The error box's content (BoxLayer places it), after Antidote: the fix itself as a button
+/// (the rules' repair, in green: what it writes, or what it removes struck through) and Fix
+/// beside it, or Repair
+/// when only Apple Intelligence can try; under a hairline, why it is an error, in a sentence
+/// (Explain; TeX's own text in the tooltip). After a repair: Accept and the way back
+/// (generative-ai.md:34), and who wrote it.
+struct ErrorBox: View {
+    let model: Model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    /// The reason wraps past this; the box otherwise hugs its content.
+    static let reasonWidth = 260.0
+    /// The typeset fix shrinks past this.
+    static let typesetWidth = 140.0
+    /// The top row's height, the fix cell's and the capsules' alike.
+    static let rowHeight = 30.0
+
+    var body: some View {
+        let top = topRow
+        VStack(alignment: .leading, spacing: 0) {
+            if let top {
+                top.frame(height: Self.rowHeight)
+                Divider()
+            }
+            below
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+        }
+        // its ideal size: a Divider takes all the width it is offered
+        .fixedSize()
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.repair != nil)
+    }
+
+    private var topRow: AnyView? {
+        if let repair = model.repair {
+            return AnyView(HStack(spacing: 6) {
+                RepairButton(phase: .accept, action: model.acceptRepair)
+                Group {
+                    if repair.proposals.count > 1 {
+                        Button("Other", action: model.showOtherRepair)
+                            .help("The source reads two ways: show the other repair")
+                    }
+                    Button("Revert", action: model.revertRepair)
+                        .help("Back to: " + repair.original.prefix(80) + (repair.original.count > 80 ? "…" : ""))
+                }
+                .buttonStyle(Chip(selected: true))
+            }
+            .padding(.horizontal, 6))
+        }
+        if let fix = model.quickFixLabel, !model.repairing {
+            return AnyView(HStack(spacing: 0) {
+                Button(action: model.applyQuickFix) {
+                    HStack(spacing: 10) {
+                        Text(fix.text)
+                            .font(Font(Theme.code).weight(.semibold))
+                            .strikethrough(fix.removes)
+                            .foregroundStyle(Theme.fix)
+                        // what the formula becomes: the code and its output differ in LaTeX
+                        if let typeset = model.quickFixImage {
+                            let image = Image(nsImage: typeset.image).resizable().scaledToFit()
+                            Group {
+                                if scheme == .dark { image.colorInvert().hueRotation(.degrees(180)) } else { image }
+                            }
+                            .frame(maxWidth: min(typeset.size.width, Self.typesetWidth), maxHeight: min(typeset.size.height, Self.rowHeight - 4))
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxHeight: .infinity)
+                    .background(Theme.fix.opacity(0.1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // square: a rounded fill clips the cell, leaving its corners off the card's edge and the hairline
+                .hoverFill(radius: 0)
+                .help(fix.removes ? "Remove it" : "Write it instead")
+                .accessibilityLabel((fix.removes ? "Remove " : "Replace with ") + fix.text)
+                // the cell names the fix; this says it is an action (HIG buttons.md:27)
+                Button("Fix", systemImage: "checkmark", action: model.applyQuickFix)
+                    .buttonStyle(Chip(selected: false))
+                    // its whole label: the row was laid out narrower and cut it to "✓ …"
+                    .fixedSize()
+                    .padding(.horizontal, 6)
+                    .help(fix.removes ? "Remove " + fix.text : "Write " + fix.text + " instead")
+            })
+        }
+        if let phase = model.repairPhase {
+            return AnyView(RepairButton(phase: phase, action: model.startRepair).padding(.horizontal, 6))
+        }
+        return nil
+    }
+
+    @ViewBuilder private var below: some View {
+        if let repair = model.repair {
+            // AI named only when it is (generative-ai.md:10)
+            Text((repair.byModel ? "Repaired by Apple Intelligence" : "Repaired")
+                 + (repair.proposals.count > 1 ? " (\(repair.shown + 1) of \(repair.proposals.count))" : ""))
+                .font(Theme.note)
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize()
+        } else if let message = model.issueMessage {
+            let token = model.errorSpan.map { ($0.text as NSString).substring(with: $0.range) }
+            Capped(width: Self.reasonWidth) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if message.isError, let reason = Explain.reason(for: message.text, token: token) {
+                        Text(reason.title).fontWeight(.semibold).foregroundStyle(Theme.error)
+                        Text(Self.styled(reason.body)).foregroundStyle(Theme.text)
+                    } else {
+                        Text(Self.headline(message.text)).foregroundStyle(message.isError ? Theme.error : Theme.textMuted)
+                    }
+                    if let note = model.repairNote {
+                        Text(note).foregroundStyle(Theme.textMuted)
+                    }
+                }
+                .font(Theme.note)
+                .textSelection(.enabled)
+            }
+            .help(message.text)
+        }
+    }
+
+    /// The sentence's `code` spans in monospace at the sentence's size, semibold.
+    private static func styled(_ body: String) -> AttributedString {
+        var text = (try? AttributedString(markdown: body, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(body)
+        for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            text[run.range].font = Font.system(.subheadline, design: .monospaced).weight(.semibold)
+        }
+        return text
+    }
+
+    /// TeX's first line without its "! ": what went wrong, not the template line it quotes
+    /// (the full text stays in the tooltip).
+    static func headline(_ text: String) -> String {
+        let first = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? text
+        return first.hasPrefix("! ") ? String(first.dropFirst(2)) : first
+    }
+}

@@ -84,6 +84,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.contentView = backdrop(around: host)
         panel.delegate = self
         panel.onClose = { [weak self] in self?.close() }
+        // Esc closes the error box before the panel (HIG: Esc cancels the current action)
+        panel.dismissFirst = { [weak self] in
+            guard let self, model.boxAnchor != nil else { return false }
+            model.closeBox()
+            return true
+        }
+        // a click outside the box and its token closes it, and goes on to what it hit
+        panel.onMouseDown = { [weak self] event in
+            guard let self, let anchor = model.boxAnchor else { return }
+            let screen = panel.convertPoint(toScreen: event.locationInWindow)
+            if anchor.contains(screen) || model.boxView.screenFrame?.contains(screen) == true { return }
+            model.closeBox()
+        }
         panel.level = .statusBar
         // takes keystrokes without activating the app (a status item click is not granted
         // activation), so it must not hide while the app is inactive either
@@ -155,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func hide() {
+        model.closeBox()
         panel.orderOut(nil)
         NSColorPanel.shared.orderOut(nil)
     }
@@ -189,9 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// change (grips, error line) is one step.
     private func place(unfoldFrom start: Double? = nil) {
         guard let button = item.button, let bar = button.window, let display = bar.screen ?? NSScreen.main else { return }
-        let preambleToggled = model.showPreamble != placedPreamble || model.issueShown != placedIssue
+        let preambleToggled = model.showPreamble != placedPreamble
         placedPreamble = model.showPreamble
-        placedIssue = model.issueShown
         if unfolding { return } // the animation's end places again
         let screen = display.visibleFrame
         // not fittingSize: it would read back hostHeight
@@ -227,7 +240,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostHeight: NSLayoutConstraint!
     private var unfolding = false
     private var placedPreamble = false
-    private var placedIssue = false
     /// The glass's height when an opening starts: the top row and its padding.
     private static let foldedHeight = 48.0
 
@@ -331,6 +343,10 @@ final class Panel: NSPanel {
 
     /// ⌘W (File > Close) and Esc close the panel (HIG Keyboards: Command-W, Esc).
     var onClose: () -> Void = {}
+    /// Esc closes something smaller first (the error box): true when it did.
+    var dismissFirst: () -> Bool = { false }
+    /// Every click, before the view under it gets it (the error box closes on one outside it).
+    var onMouseDown: (NSEvent) -> Void = { _ in }
     override func performClose(_: Any?) { onClose() }
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(performClose(_:)) || super.validateMenuItem(item)
@@ -342,11 +358,12 @@ final class Panel: NSPanel {
     /// Esc closes.
     override func sendEvent(_ event: NSEvent) {
         endEditingOnClickOutside(event)
+        if event.type == .leftMouseDown { onMouseDown(event) }
         let editor = firstResponder as? NSTextView
         if event.type == .keyDown, Int(event.keyCode) == kVK_Escape,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
            !(editor?.hasMarkedText() ?? false), !(editor?.isFieldEditor ?? false) {
-            onClose()
+            if !dismissFirst() { onClose() }
             return
         }
         super.sendEvent(event)
@@ -414,7 +431,7 @@ final class Model {
     var repairing = false
     private var repairTask: (job: Job, task: Task<Void, Never>)?
     /// Apple Intelligence could run at the last render: without it, nothing in the panel looks
-    /// like AI (no repair, no gradient edge).
+    /// like AI (no repair capsule).
     var aiReady = false
     /// A repaired source in the editor, waiting for Accept or Revert.
     var repair: PendingRepair?
@@ -432,12 +449,55 @@ final class Model {
     var repairNote: String?
     /// The span the shown repair wrote, for the source editor to flash.
     var repairMark: EditorMark?
-    /// The issue pane under the preview has something to say (the app delegate unfolds the
-    /// panel when this changes, as for the preamble).
-    var issueShown: Bool {
-        repair != nil || openError != nil || error != nil || hotKeyFailed
-            || { if case .unresolved? = repairable?.problem { true } else { false } }()
+    /// The error box is open under this rectangle on screen (the underlined token, or the
+    /// indicator); BoxLayer draws it. Closed by an edit, Esc, a click outside, or Accept.
+    var boxAnchor: NSRect?
+    /// The box itself, for the panel to tell a click in it from a click outside.
+    @ObservationIgnored let boxView = AnchorView()
+    /// Opened by a click (or by using it: Repair), not by the pointer resting: leaving does not
+    /// close it.
+    @ObservationIgnored private var boxPinned = false
+    @ObservationIgnored private var overToken: NSRect?
+    @ObservationIgnored private var overBox = false
+    @ObservationIgnored private var hoverTask: Task<Void, Never>?
+
+    /// The pointer on the underlined token (its rectangle on screen) or off it (nil).
+    func hover(token rect: NSRect?) { overToken = rect; reconsiderHover() }
+    /// The pointer on the box or off it: on its way from the token, the box stays.
+    func hover(box inside: Bool) { overBox = inside; reconsiderHover() }
+
+    /// Open after a short rest on the token (a pass over it opens nothing); close a moment after
+    /// the pointer leaves both, so the gap between them can be crossed.
+    private func reconsiderHover() {
+        hoverTask?.cancel()
+        guard !boxPinned else { return }
+        if let rect = overToken, boxAnchor == nil {
+            hoverTask = Task { [weak self] in
+                guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+                self?.boxAnchor = rect
+            }
+        } else if overToken == nil, !overBox, boxAnchor != nil {
+            hoverTask = Task { [weak self] in
+                guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
+                self?.boxAnchor = nil
+            }
+        }
     }
+
+    func pinBox(at rect: NSRect?) {
+        hoverTask?.cancel()
+        boxPinned = rect != nil
+        boxAnchor = rect
+    }
+
+    func closeBox() { pinBox(at: nil) }
+
+    /// The error's token is in the source's visible part (CodeEditor reports it).
+    var errorInView = true
+    /// Asks the source editor to scroll the error into view and open the box at it.
+    var revealRequest = 0
+    func revealError() { revealRequest += 1 }
+    func errorVisible(_ visible: Bool) { if errorInView != visible { errorInView = visible } }
     /// A reopen that found no equation: shown over `error` until the next render or reopen, so a
     /// render error it covers comes back (HIG accessibility.md:92, no time-boxed messages).
     var openError: String?
@@ -613,7 +673,7 @@ final class Model {
             repairTask = nil
             repairing = false
         }
-        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; errorSpan = nil; repairable = nil; return }
+        guard !job.equation.source.allSatisfy(\.isWhitespace) else { pdf = nil; error = nil; errorSpan = nil; repairable = nil; quickFix = nil; return }
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         let start = Date()
         // an edit cancels this task (.task(id:)): TeX is killed rather than left to finish
@@ -627,19 +687,55 @@ final class Model {
         aiReady = job.ai && Repair.unavailableReason == nil
         switch result {
         case .success(let (data, unresolved)):
-            pdf = data; error = nil; errorSpan = nil
+            pdf = data; error = nil; errorSpan = nil; quickFix = nil
+            // nothing left for the error box to say, unless a repair waits for Accept or Revert
+            if repair == nil { closeBox() }
             // removing them is a rule, and rules come with the AI feature only
             repairable = unresolved.isEmpty || !aiReady ? nil : (job, .unresolved(unresolved))
             lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
         case .failure(let e):
             error = "\(e)"
             errorSpan = (e as? TeXError)?.sourceRange.map { EditorSpan(range: $0, text: job.equation.source) }
+            quickFix = nil
             if aiReady, let tex = e as? TeXError, Repair.canTry(job.equation, error: tex) {
                 repairable = (job, .error(tex))
+                // the rules' fix, shown in the box before anyone asks; in this task, so an edit
+                // stops it with the render. Without the background: the box shows its render
+                // on the card, and only the source is applied
+                var plain = job.equation
+                plain.background = nil
+                let fix = try? await Repair.ruleRepair(for: plain, error: tex, options: job.options)
+                guard !Task.isCancelled else { return }
+                quickFix = fix.map { (job, $0) }
             } else {
                 repairable = nil
             }
         }
+    }
+
+    /// The rules' repair of the shown error, found right after it (Repair.ruleRepair): the box
+    /// offers it as its button, applied without asking again.
+    var quickFix: (job: Job, proposal: Repair.Proposal)?
+
+    /// What the quick fix writes in the source, or removes (Repair.fixLabel), for the box's button.
+    var quickFixLabel: (text: String, removes: Bool)? {
+        guard let (fixJob, proposal) = quickFix, fixJob == job else { return nil }
+        return Repair.fixLabel(from: fixJob.equation.source, to: proposal.equation.source)
+    }
+
+    /// The quick fix's formula typeset (its compile check's PDF), at the box's text size: a
+    /// page at the equation's font size, scaled to 15 pt.
+    var quickFixImage: (image: NSImage, size: CGSize)? {
+        guard let (fixJob, proposal) = quickFix, fixJob == job, let pdf = proposal.pdf,
+              let image = NSImage(data: pdf), fixJob.equation.fontSize > 0 else { return nil }
+        let k = 15 / fixJob.equation.fontSize
+        return (image, CGSize(width: image.size.width * k, height: image.size.height * k))
+    }
+
+    func applyQuickFix() {
+        guard let (fixJob, proposal) = quickFix, fixJob == job, !repairing else { return }
+        if let anchor = boxAnchor { pinBox(at: anchor) }
+        land([proposal])
     }
 
     /// Asks the rules, then the on-device model, for a source that compiles and puts it in the
@@ -650,6 +746,8 @@ final class Model {
         // nothing (the job changed); hiding it would flicker at every keystroke, dimming it is
         // the other option
         guard let (failed, problem) = repairable, failed == job, !repairing else { return }
+        // using the box keeps it: the repair lands in it even if the pointer wanders off
+        if let anchor = boxAnchor { pinBox(at: anchor) }
         repairing = true
         repairTask = (failed, Task { await askRepair(failed, problem) })
     }
@@ -668,21 +766,27 @@ final class Model {
                 repairNote = "No repair found."
                 return
             }
-            let pending = PendingRepair(original: source, proposals: proposals)
-            repair = pending
-            source = pending.fixed
-            repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
-            // the old error goes now: the fix compiled, and its own render waits for the debounce
-            error = nil
-            errorSpan = nil
-            repairable = nil
+            land(proposals)
         } catch {
             guard !Task.isCancelled else { return }
             repairNote = "Repair failed: \(error.localizedDescription)"
         }
     }
 
-    func acceptRepair() { repair = nil }
+    /// Puts a repair in the editor, waiting for Accept or Revert.
+    private func land(_ proposals: [Repair.Proposal]) {
+        let pending = PendingRepair(original: source, proposals: proposals)
+        repair = pending
+        source = pending.fixed
+        repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
+        // the old error goes now: the fix compiled, and its own render waits for the debounce
+        error = nil
+        errorSpan = nil
+        repairable = nil
+        quickFix = nil
+    }
+
+    func acceptRepair() { repair = nil; closeBox() }
 
     /// The other reading, when there are two (HIG generative-ai.md:40, alternate results).
     func showOtherRepair() {
@@ -766,6 +870,8 @@ struct EditorView: View {
         editor
             .padding(12)
             .frame(width: 560)
+            // the error box, over everything in the panel but outside the editor's clipping
+            .overlay { BoxLayer(model: model) }
             // the hosting view is taller than the content (place): content stays at the top
             // instead of centring
             .frame(maxHeight: .infinity, alignment: .top)
@@ -802,10 +908,8 @@ struct EditorView: View {
             code
             display
         }
-        // the preamble and the issue pane unroll, the boxes below slide, with the glass's edge
-        // (place)
+        // the preamble unrolls, the boxes below slide, with the glass's edge (place)
         .animation(unfold, value: model.showPreamble)
-        .animation(unfold, value: model.issueShown)
     }
 
     private var code: some View {
@@ -871,7 +975,9 @@ struct EditorView: View {
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
             CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark, tint: model.errorSpan,
-                       breathing: model.repairing)
+                       flowing: model.repairing, lit: model.boxAnchor != nil, onTintClick: { model.pinBox(at: $0) },
+                       onTintHover: { model.hover(token: $0) }, onTintVisible: { model.errorVisible($0) },
+                       onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() })
                 .overlay { if model.source.isEmpty { hint(modeHint) } }
                 .card()
                 .frame(height: sourceHeight)
@@ -910,87 +1016,7 @@ struct EditorView: View {
                 }
             }
             preview
-            if model.issueShown {
-                issuePane
-                    .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
-            }
         }
-    }
-
-    /// Under the preview, unrolled like the preamble when there is something to say: a TeX
-    /// error, references that print ??, a repair waiting for Accept or Revert; the repair
-    /// button on the right while it can help, then Accept in its place.
-    private var issuePane: some View {
-        HStack(alignment: .center, spacing: model.repair == nil ? 12 : 6) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let repair = model.repair {
-                    // the repair named where it lands, AI only when it is (HIG generative-ai.md:10),
-                    // with the way back next to it (:34); typing over it keeps it
-                    HStack(spacing: 6) {
-                        Text((repair.byModel ? "Repaired by Apple Intelligence" : "Repaired")
-                             + (repair.proposals.count > 1 ? " (\(repair.shown + 1) of \(repair.proposals.count))" : ""))
-                            .font(Theme.note)
-                            .foregroundStyle(Theme.textMuted)
-                        Spacer()
-                        if repair.proposals.count > 1 {
-                            Button("Other", action: model.showOtherRepair)
-                                .help("The source reads two ways: show the other repair")
-                        }
-                        Button("Revert", action: model.revertRepair)
-                            .help("Back to: " + repair.original.prefix(80) + (repair.original.count > 80 ? "…" : ""))
-                    }
-                    .buttonStyle(Chip(selected: true))
-                    // after the capsule has mostly narrowed: at once, Revert faded in under it
-                    .transition(.opacity.animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.2).delay(0.15)))
-                }
-                if let message = issueMessage {
-                    Text(message.text)
-                        .font(Theme.note)
-                        .foregroundStyle(message.isError ? Theme.error : Theme.textMuted)
-                        .textSelection(.enabled)
-                }
-                if let note = model.repairNote, model.repair == nil {
-                    Text(note).font(Theme.note).foregroundStyle(Theme.textMuted)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // one view through Repair, Repairing… and Accept (a single `if`: branches would be
-            // two views), so its capsule reshapes from one to the next
-            if let phase = repairPhase {
-                RepairButton(phase: phase, action: phase == .accept ? model.acceptRepair : model.startRepair)
-            }
-        }
-        .padding(10)
-        // Accept taking the button's place, the rest of the row fading in around it (the
-        // panel's curve); under Reduce Motion a cross-fade
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.repair != nil)
-        // a card like the others, its edge in the repair glyph's colours: the pane belongs to it
-        // (a plain edge without Apple Intelligence: nothing AI is in it then)
-        // not done: a plain separatorColor edge for messages without AI (hotkey failure, reopen
-        // error), which the gradient frames too
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(model.aiReady ? AnyShapeStyle(FMGlyph.gradient.opacity(0.7)) : AnyShapeStyle(Theme.border), lineWidth: 1))
-    }
-
-    /// What the pane's capsule offers: Accept for a repair in the editor, else Repair while
-    /// it can help; nil hides it.
-    private var repairPhase: RepairButton.Phase? {
-        if model.repair != nil { return .accept }
-        guard model.repairable != nil, model.repairNote == nil, model.openError == nil else { return nil }
-        return model.repairing ? .working : .offer
-    }
-
-    /// The pane's line: a TeX or reopen error (red), or the references that print ?? (muted).
-    private var issueMessage: (text: String, isError: Bool)? {
-        if let error = model.openError ?? model.error ?? (model.hotKeyFailed ? "\(model.shortcut.label) could not be registered. Open Hbar from the menu bar icon" : nil) {
-            return (error, true)
-        }
-        if case .unresolved(let keys)? = model.repairable?.problem {
-            // compiles, but a single equation has nothing to refer to: TeX prints ??
-            return ("Unresolved: \(keys.joined(separator: ", "))", false)
-        }
-        return nil
     }
 
     /// Transparent, or a colour shown as a swatch; the colour chip opens the system colour panel.
@@ -1051,6 +1077,7 @@ struct EditorView: View {
             }
         }
         .frame(height: previewHeight)
+        .overlay(alignment: .topTrailing) { if model.indicatorShown { IssueIndicator(model: model).padding(6) } }
         .overlay(alignment: .bottom) { ResizeGrip(height: $previewHeight) }
     }
 
