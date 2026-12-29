@@ -1,3 +1,4 @@
+import Foundation
 @testable import HbarCore
 import Testing
 
@@ -32,4 +33,30 @@ func explainsTeXMessages(message: String, token: String?, title: String, body: S
     #expect(Explain.reason(for: "! Something new happened.", token: "x") == nil)
     // no token where the sentence needs one: TeX's line rather than a sentence with a hole
     #expect(Explain.reason(for: "! Undefined control sequence.", token: nil) == nil)
+}
+
+/// TeX's message under -file-line-error (the form the arguments field suggests) reads the same.
+@Test func explainsFileLineErrors() {
+    #expect(Explain.reason(for: "./eq.tex:7: Undefined control sequence.", token: #"\x"#)?.title == "Undefined command")
+    #expect(Explain.reason(for: "./eq.tex:7: Extra }, or forgotten $.", token: "}")?.title == "Extra }")
+}
+
+/// What TeX marks is often a neighbour of the mistake: the sentence must not blame it. Real
+/// renders, so the token is the one the box gets.
+@Test func explainsWhatTeXMarked() throws {
+    func reason(_ source: String, preamble: String = Equation.defaultPreamble) throws -> (title: String, body: String)? {
+        let eq = Equation(source: source, preamble: preamble)
+        let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
+        let token = e.sourceRange.map { (source as NSString).substring(with: $0) }
+        return Explain.reason(for: e.summary, token: token, preamble: preamble)
+    }
+    // TeX marks the } closing \text, not the ^ that needs math
+    let text = try reason(#"\text{x^2}"#)
+    #expect(text?.title == "Math outside math")
+    #expect(text?.body.contains("`}`") == false)
+    // \sgn is defined: the undefined command is in its definition
+    let pre = Equation.defaultPreamble + #"\newcommand{\sgn}{\operatornme{sgn}}"# + "\n"
+    let sgn = try reason(#"\sgn x"#, preamble: pre)
+    #expect(sgn?.body.contains(#"`\sgn` is not defined"#) == false)
+    #expect(sgn?.body.contains(#"`\sgn`"#) == true)
 }

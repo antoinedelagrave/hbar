@@ -311,6 +311,15 @@ import Testing
     // a brace between letters removed: still a removal, not the word it joins
     #expect(label("a}b", "ab") == "-}")
     #expect(label(#"\betaa"#, #"\betaa"#) == nil)
+    // an insertion that starts a command takes no letters from before it, and a control symbol
+    // keeps its character
+    #expect(label("Profit & loss", #"Profit \& loss"#) == #"\&"#)
+    #expect(label("R&D", #"R\&D"#) == #"\&"#)
+    #expect(label(#"\frac{a}{\beta"#, #"\frac{a}{\beta}"#) == "}")
+    #expect(label(#"\frac{a}{b"#, #"\frac{a}{b}"#) == "}")
+    #expect(label(#"\left(x"#, #"\left(x\right)"#) == #"\right)"#)
+    // and one ending in a brace takes no letters after it
+    #expect(label(#"\frac{a}b}"#, #"\frac{a}{b}"#) == "{")
 }
 
 /// Where the error's mark goes once a repair lands: the squiggle settles there.
@@ -323,6 +332,10 @@ import Testing
     // a change after the span keeps it, one before moves it
     #expect(Repair.carried(NSRange(location: 5, length: 1), from: #"\frac{a}{b"#, to: #"\frac{a}{b}"#) == NSRange(location: 5, length: 1))
     #expect(Repair.carried(NSRange(location: 7, length: 6), from: #"\left( \alpah"#, to: #"\left(\alpah"#) == NSRange(location: 6, length: 6))
+    // an insertion right after the span continuing its name, or right before it making it a
+    // command, belongs to it
+    #expect(Repair.carried(NSRange(location: 0, length: 7), from: #"\epsilo + 1"#, to: #"\epsilon + 1"#) == NSRange(location: 0, length: 8))
+    #expect(Repair.carried(NSRange(location: 7, length: 1), from: "Profit & loss", to: #"Profit \& loss"#) == NSRange(location: 7, length: 2))
 }
 
 /// The model's answers on real formulas (27 Dec corpus eval): it adds content that compiles,

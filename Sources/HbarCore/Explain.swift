@@ -5,16 +5,22 @@ import Foundation
 /// sets in monospace). TeX's own text stays the tooltip.
 public enum Explain {
     /// nil for a message it does not know, or one whose sentence needs the marked source text
-    /// (`token`) when there is none.
-    public static func reason(for message: String, token: String?) -> (title: String, body: String)? {
+    /// (`token`) when there is none. `preamble`: a marked command it defines is not the one TeX
+    /// could not find, which sits in its definition.
+    public static func reason(for message: String, token: String?, preamble: String = "") -> (title: String, body: String)? {
         let line = message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? message
-        let text = line.hasPrefix("! ") ? String(line.dropFirst(2)) : line
+        // "! " or, under -file-line-error, "./eq.tex:7: " (Render's isErrorLine)
+        let text = line.hasPrefix("! ") ? String(line.dropFirst(2))
+            : line.firstMatch(of: /^[^\s:]+:\d+:\s/).map { String(line[$0.range.upperBound...]) } ?? line
         func code(_ s: String) -> String { "`" + s.replacingOccurrences(of: "`", with: "") + "`" }
         func needing(_ title: String, _ body: (String) -> String) -> (title: String, body: String)? {
             token.map { (title, body(code($0))) }
         }
 
         if text.hasPrefix("Undefined control sequence") {
+            if let token, token.hasPrefix("\\"), Repair.definitions(in: preamble).contains(String(token.dropFirst())) {
+                return ("Undefined command", "The preamble's definition of \(code(token)) uses a command that is not defined.")
+            }
             return needing("Undefined command") { "\($0) is not defined." }
         }
         if text.hasPrefix("Extra },") {
@@ -45,7 +51,11 @@ public enum Explain {
             return ("Double subscript", "Two subscripts in a row: group one, as in `x_{a_b}`.")
         }
         if text.hasPrefix("Missing $ inserted") {
-            return needing("Math outside math") { "\($0) works in math only." }
+            // TeX often marks where it noticed (the } closing a \text), not what needs math
+            guard let token, token.hasPrefix("\\") || token == "^" || token == "_" else {
+                return ("Math outside math", "Something here works in math only.")
+            }
+            return ("Math outside math", "\(code(token)) works in math only.")
         }
         if text.hasPrefix("Misplaced alignment tab character") {
             return ("Stray &", "`&` separates columns of an alignment; for the sign, write `\\&`.")

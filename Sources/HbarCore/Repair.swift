@@ -187,8 +187,14 @@ public enum Repair {
     public static func carried(_ range: NSRange, from old: String, to new: String) -> NSRange {
         let written = changedRange(from: old, to: new), removed = changedRange(from: new, to: old)
         let p = written.location, delta = written.length - removed.length
-        if NSMaxRange(range) <= p { return range }
-        if range.location >= NSMaxRange(removed) { return NSRange(location: range.location + delta, length: range.length) }
+        let o = old as NSString, n = new as NSString
+        func letter(_ s: NSString, _ i: Int) -> Bool { i >= 0 && i < s.length && CharacterSet.letters.contains(UnicodeScalar(s.character(at: i)) ?? " ") }
+        // an insertion right after the span continuing its name (\epsilo -> \epsilon), or right
+        // before it ending in a backslash (& -> \&), belongs to it
+        let joins = removed.length == 0 && written.length > 0
+            && (p == NSMaxRange(range) && letter(o, p - 1) && letter(n, p) || p == range.location && n.character(at: NSMaxRange(written) - 1) == 0x5C)
+        if !joins, NSMaxRange(range) <= p { return range }
+        if !joins, range.location >= NSMaxRange(removed) { return NSRange(location: range.location + delta, length: range.length) }
         let start = min(range.location, p), end = max(NSMaxRange(range), NSMaxRange(removed)) + delta
         return NSRange(location: start, length: max(0, end - start))
     }
@@ -214,13 +220,19 @@ public enum Repair {
         return (flat.count > 28 ? flat.prefix(27) + "…" : flat, removes)
     }
 
-    /// `range` grown over the letters on both sides and the backslash before them.
+    /// `range` grown into the name it is part of: over the letters before it when it starts with
+    /// a letter, after it when it ends with a letter or a backslash (an empty range: both), and
+    /// the backslash before them; a range ending on a lone backslash takes the character after
+    /// it (a control symbol, `\&`). `\frac{a}{b` + `}` stays `}`, `R` + `\&D` gives `\&`.
     private static func wholeCommand(_ range: NSRange, in text: NSString) -> NSRange {
         func letter(_ i: Int) -> Bool { i >= 0 && i < text.length && CharacterSet.letters.contains(UnicodeScalar(text.character(at: i)) ?? " ") }
+        func backslash(_ i: Int) -> Bool { i >= 0 && i < text.length && text.character(at: i) == 0x5C }
         var (start, end) = (range.location, NSMaxRange(range))
-        while letter(start - 1) { start -= 1 }
-        while letter(end) { end += 1 }
-        if start > 0, text.character(at: start - 1) == 0x5C { start -= 1 } // \
+        let empty = range.length == 0
+        if empty || letter(start) { while letter(start - 1) { start -= 1 } }
+        if empty || letter(end - 1) || backslash(end - 1) { while letter(end) { end += 1 } }
+        if backslash(start - 1) { start -= 1 }
+        if end > start, backslash(end - 1), end < text.length, !letter(end) { end += 1 }
         return NSRange(location: start, length: end - start)
     }
 
@@ -377,10 +389,7 @@ public enum Repair {
         // unicode-math's names only say what is no typo (above): as targets they renamed real
         // names of other packages (\Lbrack -> \rbrack) once a math font loads it
         for package in packages(in: preamble) where package != "unicode-math" { known.formUnion(Commands.byPackage[package] ?? []) }
-        // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
-        for m in preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/) {
-            known.insert(String(m.output.1))
-        }
+        known.formUnion(definitions(in: preamble))
         // defined here: TeX named the macro whose body holds the undefined command. A known name
         // after one letter is a name of its own (\napprox, \asin, \diff), not a typo of it, unless
         // that letter is doubled (\ccdot)
@@ -391,6 +400,13 @@ public enum Repair {
         let close = known.filter { $0.count >= 4 && $0.lowercased() != letters.lowercased() && oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
         guard let best = close.first, close.count == 1 || Commands.usage[best, default: 0] > Commands.usage[close[1], default: 0] else { return nil }
         return "\\" + best
+    }
+
+    /// The command names a preamble defines (\newcommand, \DeclareMathOperator, \def), without
+    /// the backslash.
+    static func definitions(in preamble: String) -> Set<String> {
+        // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
+        Set(preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/).map { String($0.output.1) })
     }
 
     /// `a` and `b` differ by one edit: a letter wrong, missing, extra, or two neighbours swapped.
