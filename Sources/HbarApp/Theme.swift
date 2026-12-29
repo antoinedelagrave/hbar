@@ -86,7 +86,19 @@ private func adaptive(light: UInt32, dark: UInt32) -> NSColor {
 extension View {
     /// A card: the system text background, edged in the separator colour.
     func cardBackground(radius: Double) -> some View {
-        background(Theme.card, in: RoundedRectangle(cornerRadius: radius))
-            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.border, lineWidth: 1))
+        modifier(Card(radius: radius))
+    }
+}
+
+/// The edge is one device pixel: half a point on Retina, a point at 1x, where half a point
+/// smears over two pixels and the card fades into a white window behind the glass.
+private struct Card: ViewModifier {
+    let radius: Double
+    @Environment(\.displayScale) private var scale
+
+    func body(content: Content) -> some View {
+        content
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.border, lineWidth: 1 / max(1, scale)))
     }
 }
