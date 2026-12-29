@@ -49,12 +49,14 @@ Each line: the class, where it hides, what guards it now.
   long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
   `check.sh` fails when a public HbarCore func or init taking text or bytes (String, Substring,
-  StringProtocol, Data, NSString, arrays of these, Character or UInt8) has no call with its first
+  StringProtocol, Data, NSString, or arrays of these or of Character or UInt8) has no call with its first
   label in that test's entries (comments and labels dropped) and no stated reason in `check.sh`,
   and refuses a `public extension` (its members carry no `public` to read). A missed entry was
   found by review only. It does not see internal scanners (`errorSummary`, `stopRange`, the
   misses of past rounds), scans behind an `Equation` (`render` reads TeX's log), a second
-  overload with the same first label, URL or Sequence readers: those stay the review's, and
+  overload with the same first label, URL or Sequence readers, public members of an extension
+  of String, Substring or Data (the text is `self`), public subscripts, bare Character or UInt8
+  parameters, an entry label holding an escaped quote: those stay the review's, and
   `check.sh`'s comment lists the rest.
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
   passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell

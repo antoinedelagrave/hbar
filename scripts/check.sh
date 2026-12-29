@@ -9,7 +9,9 @@ cd "$(dirname "$0")/.."
 # parameters; entries are read inside the entries array, comments and labels dropped, and a
 # public extension is refused (its members carry no public to read). Not seen: internal scanners,
 # entries behind an Equation (render), a second overload with the same first label, URL or
-# Sequence readers, a closure default before the text, public alone on its line. Exempt:
+# Sequence readers, a closure default before the text, public alone on its line, members of an
+# extension of String, Substring or Data (the text is self), subscripts, bare Character or UInt8
+# parameters, an escaped quote in an entry label. Exempt:
 # equation(inPDF:) is timed by readerScansAreLinear; mathPartner and indexFonts take system font
 # names and TeX's folder; withoutReferences runs TeX on removingReferences' output (an entry);
 # Equation's init stores.
@@ -47,7 +49,7 @@ signatures=$(awk '
 	/^[[:space:]]*\/\// { next }
 	/(^|[^A-Za-z0-9_])public[[:space:]][^"]*(func[[:space:]]|init[(?<])/ { s = $0; sub(/^.*public[[:space:]]/, "public ", s); sig = ""; on = 1 }
 	on { sig = sig " " (s != "" ? s : $0); s = ""; if (sig ~ /\{/) { sub(/\{.*/, "", sig); print params(sig); on = 0 } }
-' Sources/HbarCore/*.swift | grep -E ': *(inout +)?((String|Substring|Data|NSString)|\[(String|Substring|Character|Data|UInt8))|StringProtocol' |
+' Sources/HbarCore/*.swift | grep -E ': *(inout +)?((String|Substring|Data|NSString)|\[(String|Substring|Character|Data|UInt8|NSString))|StringProtocol' |
 	sed -E 's/.*(func[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)|(init))[^(]*\([[:space:]]*([A-Za-z_][A-Za-z0-9_]*).*/\2\3(\4:/' | sort -u)
 missing=
 for key in $signatures; do
