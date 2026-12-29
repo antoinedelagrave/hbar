@@ -37,8 +37,9 @@ cp -X "$bin/HbarApp" "$app/Contents/MacOS/Hbar"
 # Bundle.module finds the icon in Contents/Resources (and stops the app without it).
 # -X: no extended attributes, so nothing from the sources (a download's quarantine) reaches the app.
 cp -R -X "$bin/hbar_HbarApp.bundle" "$app/Contents/Resources/"
-# Finder, Spotlight and the Dock read the app's icon from here (CFBundleIconFile below).
-cp -X Sources/HbarApp/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+# Finder, Spotlight and the Dock read the app's icon from here: Assets.car (CFBundleIconName),
+# else AppIcon.icns (CFBundleIconFile). Compiled by scripts/icon.sh, which needs Xcode.
+cp -X Sources/HbarApp/AppIcon/Assets.car Sources/HbarApp/AppIcon/AppIcon.icns "$app/Contents/Resources/"
 # The command line tool rides along (Homebrew links it from here). Helpers, not MacOS: on a
 # case-insensitive volume hbar and Hbar would be the same file.
 mkdir -p "$app/Contents/Helpers"
@@ -53,6 +54,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<key>CFBundleDisplayName</key><string>Hbar</string>
 	<key>CFBundleExecutable</key><string>Hbar</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$version</string>
 	<key>CFBundleVersion</key><string>$version</string>

@@ -59,6 +59,7 @@ for key in $signatures; do
 	[ "$name" != init ] && printf '%s\n' "$entries" | grep -qE "(^|[^A-Za-z0-9_])$call" || missing="$missing $key"
 done
 [ -z "$missing" ] || { echo "check.sh: no entry in untrustedScansAreLinear (ScanTests.swift) for:$missing" >&2; exit 1; }
+scripts/icon.sh --check
 
 swift build --build-tests -Xswiftc -warnings-as-errors
 swift test -Xswiftc -warnings-as-errors
