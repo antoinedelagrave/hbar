@@ -200,30 +200,12 @@ enum SettingsPane: String, CaseIterable {
         case .general: "gearshape"
         case .compilation: "hammer"
         case .fonts: "textformat"
-        case .intelligence: "sparkles" // fallback only: the toolbar shows the repair glyph
+        // before macOS 26, no Apple Intelligence symbol
+        case .intelligence: NSImage(systemSymbolName: "apple.intelligence", accessibilityDescription: nil) != nil ? "apple.intelligence" : "sparkles"
         }
     }
 
-    /// The toolbar image: an SF Symbol, or for AI the repair glyph drawn as a template,
-    /// monochrome like its neighbours. A plain image is scaled to the toolbar's 28 pt slot
-    /// (1.75 times its 16 pt height here), SF Symbols are not: the glyph's ink and margins are
-    /// set so it lands like the hammer (ink ~22 pt tall, bottom 5 pt above the label): its thin
-    /// open lines read smaller than a solid symbol of the same box, so it is a little taller
-    /// than the gear's 21 pt [measured in a toolbar render; edge to edge it came out 28 pt
-    /// tall, 1 pt above the label; at 19 pt it looked too small].
-    @MainActor var image: NSImage? {
-        guard self == .intelligence else { return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        let canvas = NSSize(width: 18, height: 16), ink = 12.6, bottom = 2.6
-        let renderer = ImageRenderer(content: FMGlyph().fill(Color.black)
-            .frame(width: FMGlyph.width(height: ink), height: ink)
-            .padding(.bottom, bottom)
-            .frame(width: canvas.width, height: canvas.height, alignment: .bottom))
-        renderer.scale = 2
-        guard let cg = renderer.cgImage else { return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        let image = NSImage(cgImage: cg, size: canvas)
-        image.isTemplate = true
-        return image
-    }
+    @MainActor var image: NSImage? { NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
 }
 
 struct SettingsView: View {
@@ -383,18 +365,19 @@ struct SettingsView: View {
                                               removal: AnyTransition(.blurReplace).animation(.easeIn(duration: 0.12)))
     }
 
-    /// The repair glyph, in colour only while Hbar uses Apple Intelligence (like the panel). The
-    /// colour grows from the glyph's centre out past its corners behind a soft edge when Repair
-    /// is switched on, and shrinks back into the centre when off; under Reduce Motion it fades
-    /// instead (accessibility.md:96).
+    /// Apple Intelligence's symbol (sparkles before macOS 26), in the text colour only while Hbar
+    /// uses it, dim otherwise. The colour grows from the centre out past the corners behind a
+    /// soft edge when Repair is switched on, and shrinks back into the centre when off; under
+    /// Reduce Motion it fades instead (accessibility.md:96).
     private var aiLogo: some View {
         let lit = availability == .ready && model.usesAI
-        let height = 32.0, width = FMGlyph.width(height: height)
+        let side = 32.0
+        let symbol = Image(systemName: SettingsPane.intelligence.symbol).resizable().scaledToFit()
         // the solid 70% of the disc reaches the corners; the outer 30% is the soft edge
-        let diameter = 2 * (width * width + height * height).squareRoot() / 2 / 0.7
+        let diameter = 2 * (2 * side * side).squareRoot() / 2 / 0.7
         return ZStack {
-            FMGlyph().fill(Theme.textDim)
-            FMGlyph().fill(FMGlyph.gradient)
+            symbol.foregroundStyle(Theme.textDim)
+            symbol.foregroundStyle(Theme.text)
                 .mask {
                     Circle()
                         .fill(RadialGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
@@ -405,7 +388,7 @@ struct SettingsView: View {
                 }
                 .opacity(reduceMotion && !lit ? 0 : 1)
         }
-        .frame(width: width, height: height)
+        .frame(width: side, height: side)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.sweep, value: lit)
         .accessibilityHidden(true)
     }
