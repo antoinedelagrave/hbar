@@ -56,11 +56,18 @@ swift build -Xswiftc -warnings-as-errors
 ```
 The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmgr install preview lualatex-math`, as CI does) and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
 
+The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon`. After editing it, run `scripts/icon.sh` (needs Xcode) to compile what the build copies.
+
 ## To do
 
 ### Frontend (following Apple's HIG)
 
-- Redo the Dock icon with Icon Composer.
+- ~~Redo the Dock icon with Icon Composer following Apple's conventions.~~
+- ~~In the AI settings pane, in the privacy line, add the link to the foundation models official documentation of apple.~~
+- ~~Borders must be thinner.~~
+- ~~Add colorscheme choices for the editor.~~
+- ~~Window "Repaired by Apple Intelligence" should not exist.~~
+- ~~When pasting the full environment, the window is too long *with* the preview of the fix in the repair box.~~
 - ~~Proper settings icon panes hovering (liquid glass).~~
 - ~~Mouse hovering animations on all buttons and functionalities.~~
 - ~~Make sure the settings gear icon is the correct one.~~
@@ -77,7 +84,6 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 
 - Clear button + history.
 - Allow for external AI subscription pairing.
-- AI should point at the errors and suggest most probable fixes and the user selects.
 - Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
   mathematical to make it relatable to mathematicians.
@@ -86,6 +92,7 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 - Ship prebuilt binaries for quick installation.
 - Include mise.toml for more systematic dev environment.
+- ~~AI should point at the errors and suggest most probable fixes and the user selects.~~
 - ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
 - ~~Allow for "pinning" the app when opened, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
 - ~~Add check for updates.~~
@@ -100,7 +107,51 @@ The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmg
 - ~~Warnings during installation (B.G.).~~
 - ~~The default background color must be set to white. And, the default for these options is the transparent one.~~
 - ~~When closing the settings, the app must remain opened.~~
+- CI error:
+```bash
+installer: Package name is
+
+installer: Installing at base path /
+
+installer: The install was successful.
+
+🍺 basictex was successfully installed!
+
+==> Caveats
+
+==> basictex
+
+You must restart your terminal window for the installation of MacTeX CLI
+
+tools to take effect.
+
+Alternatively, Bash and Zsh users can run the command:
+
+eval "\$(/usr/libexec/path_helper)"
+
+tlmgr: package repository [https://mirrors.ibiblio.org/pub/mirrors/CTAN/systems/texlive/tlnet](https://mirrors.ibiblio.org/pub/mirrors/CTAN/systems/texlive/tlnet) (verified)
+
+tlmgr: saving backups to /usr/local/texlive/2026basic/tlpkg/backups
+
+[1/1, ??:??/??:??\] update: texlive.infra [461k\] (78218 -> 81710) ... done
+
+running mktexlsr ...
+
+done running mktexlsr.
+
+tlmgr: package log updated: /usr/local/texlive/2026basic/texmf-var/web2c/tlmgr.log
+
+tlmgr: command log updated: /usr/local/texlive/2026basic/texmf-var/web2c/tlmgr-commands.log
+
+/Library/TeX/texbin/tlmgr: TLPDB::from_file could not get texlive.tlpdb from: [https://dtw-mirror.rackgenius.com/ctan/systems/texlive/tlnet/tlpkg/texlive.tlpdb](https://dtw-mirror.rackgenius.com/ctan/systems/texlive/tlnet/tlpkg/texlive.tlpdb)
+
+Maybe the repository setting should be changed.
+
+More info: [https://tug.org/texlive/acquire.html](https://tug.org/texlive/acquire.html)
+
+Error: Process completed with exit code 1.
 
 ## Acknowledgements
 
 - [LaTeXiT](https://www.chachatelier.fr/latexit/) by Pierre Chatelier: the equation format Hbar reads and writes, so equations move between the two.
+```
