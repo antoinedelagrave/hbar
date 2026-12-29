@@ -4,7 +4,8 @@ How a change to Hbar is checked before it lands. Two rules hold it together:
 
 1. `scripts/check.sh` passes first. It builds and tests with warnings as errors (the tests run
    TeX), builds the app with the Command Line Tools as the Homebrew cask does, and checks the
-   signature and version. CI runs the same steps on GitHub.
+   signature and version. CI runs the build, the tests and the app build on GitHub; the checks
+   written in `check.sh` itself (scan entries, the CPU-limit report) run only locally.
 2. Every accepted review finding leaves something behind: a regression test that fails on the
    old code, or a line under "Recurring classes". A class found a second time gets a check (a
    test or a line in `check.sh`), not a second line.
@@ -35,8 +36,8 @@ Each line: the class, where it hides, what guards it now.
   is not bounded by TeX's timeout. Guard: `untrustedScansAreLinear` (ScanTests.swift), every
   pure entry point that reads untrusted text against every hostile shape: over 2 s at 2,000
   characters or 5 s at 8,000 fails, and a call over 20 ms at 8,000 is timed at 32,000 (x10
-  fails, timed again on the fastest of three runs: one run took a busy machine's pause for a
-  quadratic cost). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
+  fails; a first ratio of x10 or more is timed again on the fastest of three runs, as one run
+  took a busy machine's pause for a quadratic cost). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
   absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
   passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
@@ -48,10 +49,13 @@ Each line: the class, where it hides, what guards it now.
   long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
   `check.sh` fails when a public HbarCore func or init taking text or bytes (String, Substring,
-  StringProtocol, Data, [String], [UInt8]) has no call with its first label in that test's
-  entries and no stated reason in `check.sh` (a missed entry was found by review only). It does
-  not see internal scanners (`errorSummary`, `stopRange`, the misses of past rounds) or scans
-  behind an `Equation` (`render` reads TeX's log): those entries stay the review's.
+  StringProtocol, Data, NSString, arrays of these, Character or UInt8) has no call with its first
+  label in that test's entries (comments and labels dropped) and no stated reason in `check.sh`,
+  and refuses a `public extension` (its members carry no `public` to read). A missed entry was
+  found by review only. It does not see internal scanners (`errorSummary`, `stopRange`, the
+  misses of past rounds), scans behind an `Equation` (`render` reads TeX's log), a second
+  overload with the same first label, URL or Sequence readers: those stay the review's, and
+  `check.sh`'s comment lists the rest.
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
   passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell
   escape. Guard: `timeoutStopsTeX`, `stoppedRenderEndsAtOnce`, `texLimitsItself` (also with an
@@ -81,13 +85,21 @@ Each line: the class, where it hides, what guards it now.
   often marks a neighbour (the `}` closing `\text{x^2}` or a macro's arguments, a macro whose
   definition fails). Hand-made (message, token) pairs never show it, and a guess from the
   preamble's text misreads comments and every defining command it does not list: say what TeX
-  printed (`TeXError.undefined`, from its context line), or show TeX's line. Guard:
+  printed (`TeXError.undefined`, from its context line), or show TeX's line. The repair rules
+  read the marked command too (`Repair.undefinedCommand(in:)`, TeX's `l.` line): when TeX says
+  the command is in a macro's definition, no rule edits the source. Guard:
   `explainsWhatTeXMarked` (ExplainTests.swift), pairs produced by real renders, each with a
-  near miss that reads the other way (a commented-out definition, a blank line in math); a new
-  consumer of the mark adds its own.
+  near miss that reads the other way (a commented-out definition, a blank line in math);
+  `rulesLeaveADefinitionAlone` (RepairTests.swift; `repairNearMisses` runs the default preamble
+  only); a new consumer of the mark adds its own.
 - Readers of TeX's message that know one form: the summary starts with `! ` or, under
   `-file-line-error` (the arguments field's example), `./eq.tex:7: `. Guard:
-  `explainsFileLineErrors`, `errorsPointIntoTheSource`; a new reader adds a case for both.
+  `explainsFileLineErrors`, `errorsPointIntoTheSource`, `explainsWhatTeXMarked` (a render with
+  the flag); a new reader adds a case for both.
+- One context line read as one log line (`stopRange`, `undefinedCommand(inLog:)`): TeX wraps
+  its log at max_print_line (79), and context lines reach error_line (79), so they never wrap
+  by default; an arguments field raising error_line above max_print_line (`-cnf-line=`) cuts
+  them, and the mark and the sentence name a cut command (`\mathr`). Known limit, manual.
 - Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label, a span
   carried through it): insertions next to the span, repeated characters around it, control
   symbols (`\&`), surrogate pairs split by the diff (known, unreachable today). Guard:

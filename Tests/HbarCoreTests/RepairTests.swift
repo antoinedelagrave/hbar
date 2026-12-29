@@ -49,6 +49,24 @@ import Testing
     #expect(pdf.starts(with: Data("%PDF".utf8)))
 }
 
+/// TeX says the undefined command is in a macro's definition: the mistake is in the preamble,
+/// and the rules, which read the macro's name off TeX's line, would rename the macro
+/// (\arccot -> \arccos compiles) or replace it (\R -> \mathbb{R} for a \mathscr R). No rule
+/// answers; a command undefined in the source still gets its fix.
+@Test func rulesLeaveADefinitionAlone() async throws {
+    func rules(_ source: String, defining: String) async throws -> [String] {
+        let eq = Equation(source: source, preamble: Equation.defaultPreamble + defining + "\n")
+        let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
+        return try await Repair.propose(for: eq, error: e, options: CompileOptions(), model: false).map(\.equation.source)
+    }
+    #expect(try await rules(#"\arccot x"#, defining: #"\DeclareRobustCommand{\arccot}{\operatornme{arccot}}"#) == [])
+    #expect(try await rules(#"\arccot x"#, defining: #"\NewDocumentCommand{\arccot}{}{\operatornme{arccot}}"#) == [])
+    #expect(try await rules(#"\arccot x"#, defining: #"\gdef\arccot{\operatornme{arccot}}"#) == [])
+    #expect(try await rules(#"\R"#, defining: #"\newcommand{\R}{\mathscr{R}}"#) == [])
+    // near miss: undefined in the source, the macro unrelated
+    #expect(try await rules(#"\arccot x + \betta"#, defining: #"\DeclareRobustCommand{\arccot}{\operatorname{arccot}}"#) == [#"\arccot x + \beta"#])
+}
+
 /// What has one right answer is fixed by rule, never by the model: pasted environments,
 /// numbering, references, delimiters. Real TeX errors, so the rules see what TeX says.
 @Test func rulesFixWhatHasOneAnswer() async throws {

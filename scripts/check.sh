@@ -6,11 +6,35 @@ cd "$(dirname "$0")/.."
 
 # Every public HbarCore func or init taking text or bytes has an entry in untrustedScansAreLinear
 # (REVIEW.md), or a reason here. Signatures are joined up to their body and cut after their
-# parameters; entries are read inside the entries array, comments dropped. Internal scanners and
-# entries behind an Equation (render) stay the review's. Exempt: equation(inPDF:) is timed by
-# readerScansAreLinear; mathPartner and indexFonts take system font names and TeX's folder;
-# withoutReferences runs TeX on removingReferences' output (an entry); Equation's init stores.
-entries=$(sed -n '/let entries:/,/^    \]/p' Tests/HbarCoreTests/ScanTests.swift | grep -v '^[[:space:]]*//')
+# parameters; entries are read inside the entries array, comments and labels dropped, and a
+# public extension is refused (its members carry no public to read). Not seen: internal scanners,
+# entries behind an Equation (render), a second overload with the same first label, URL or
+# Sequence readers, a closure default before the text, public alone on its line. Exempt:
+# equation(inPDF:) is timed by readerScansAreLinear; mathPartner and indexFonts take system font
+# names and TeX's folder; withoutReferences runs TeX on removingReferences' output (an entry);
+# Equation's init stores.
+entries=$(awk '
+	/let entries:/ { on = 1 }
+	!on { next }
+	{
+		# comments and the entry label dropped: a name there is no call
+		line = $0; out = ""
+		while (line != "") {
+			if (block) { i = index(line, "*/"); if (!i) break; line = substr(line, i + 2); block = 0; continue }
+			i = index(line, "/*"); j = index(line, "//")
+			if (j && (!i || j < i)) { out = out substr(line, 1, j - 1); break }
+			if (i) { out = out substr(line, 1, i - 1); line = substr(line, i + 2); block = 1; continue }
+			out = out line; break
+		}
+		sub(/^[[:space:]]*\("[^"]*"/, "", out)
+		print out
+	}
+	/^    \]/ { exit }
+' Tests/HbarCoreTests/ScanTests.swift)
+[ -n "$entries" ] || { echo "check.sh: no entries array (let entries:) in ScanTests.swift" >&2; exit 1; }
+# members of a public extension are public without the word: not read below
+! grep -rlE '(^|[^A-Za-z0-9_])public[[:space:]]+extension' Sources/HbarCore >/dev/null ||
+	{ echo "check.sh: a public extension in HbarCore; mark its members public instead (the scan-entry check reads the word)" >&2; exit 1; }
 signatures=$(awk '
 	function params(s,   i, c, d) {
 		for (i = index(s, "("); i <= length(s); i++) {
@@ -23,7 +47,7 @@ signatures=$(awk '
 	/^[[:space:]]*\/\// { next }
 	/(^|[^A-Za-z0-9_])public[[:space:]][^"]*(func[[:space:]]|init[(?<])/ { s = $0; sub(/^.*public[[:space:]]/, "public ", s); sig = ""; on = 1 }
 	on { sig = sig " " (s != "" ? s : $0); s = ""; if (sig ~ /\{/) { sub(/\{.*/, "", sig); print params(sig); on = 0 } }
-' Sources/HbarCore/*.swift | grep -E ': *(inout +)?(String|Substring|Data|\[String|\[UInt8\])|StringProtocol' |
+' Sources/HbarCore/*.swift | grep -E ': *(inout +)?((String|Substring|Data|NSString)|\[(String|Substring|Character|Data|UInt8))|StringProtocol' |
 	sed -E 's/.*(func[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)|(init))[^(]*\([[:space:]]*([A-Za-z_][A-Za-z0-9_]*).*/\2\3(\4:/' | sort -u)
 missing=
 for key in $signatures; do

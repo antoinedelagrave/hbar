@@ -56,9 +56,11 @@ func explainsTeXMessages(message: String, token: String?, title: String, body: S
 /// renders, so the message, token and name are the ones the box gets; each case with a near miss
 /// that reads the other way.
 @Test func explainsWhatTeXMarked() throws {
-    func reason(_ source: String, defining: String = "", mode: Mode = .display) throws -> (title: String, body: String)? {
+    func reason(_ source: String, defining: String = "", mode: Mode = .display, arguments: String = "") throws -> (title: String, body: String)? {
         let eq = Equation(source: source, preamble: Equation.defaultPreamble + defining + "\n", mode: mode)
-        let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
+        var options = CompileOptions()
+        options.extraArguments = arguments
+        let e = try #require(#expect(throws: TeXError.self) { try render(eq, options: options) })
         let token = e.sourceRange.map { (source as NSString).substring(with: $0) }
         return Explain.reason(for: e.summary, token: token, undefined: e.undefined)
     }
@@ -73,6 +75,7 @@ func explainsTeXMessages(message: String, token: String?, title: String, body: S
     // the undefined command is in the definition of the marked one, whatever defines it
     let typo = #"`\operatornme` is not defined; the definition of `\sgn` uses it."#
     #expect(try reason(#"\sgn x"#, defining: #"\newcommand{\sgn}{\operatornme{sgn}}"#)?.body == typo)
+    #expect(try reason(#"\sgn x"#, defining: #"\newcommand{\sgn}{\operatornme{sgn}}"#, arguments: "-file-line-error")?.body == typo)
     #expect(try reason(#"\sgn x"#, defining: #"\DeclareRobustCommand{\sgn}{\operatornme{sgn}}"#)?.body == typo)
     #expect(try reason(#"\sgn x"#, defining: #"\NewDocumentCommand{\sgn}{}{\operatornme{sgn}}"#)?.body == typo)
     // or of a macro with arguments, where TeX marks the } closing them

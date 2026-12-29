@@ -116,6 +116,9 @@ public enum Repair {
         var current = eq, failure = error
         var start = (eq: eq, error: error), certainOnly = true
         for _ in 0..<6 {
+            // the command is in a macro's definition: the rules read the macro's name off TeX's
+            // line and would rename or replace it; the mistake is in the preamble
+            if failure.undefined?.macro != nil { break }
             let certain = unwrap(current.source, mode: current.mode, error: failure.summary) ?? substitute(current.source, error: failure.summary, certainOnly: true)
             guard let fixed = certain ?? ruleFix(current.source, mode: current.mode, error: failure.summary)
                     ?? typoFix(current.source, error: failure.summary, preamble: current.preamble + "\n" + ((try? options.fontPreamble()) ?? "")),
