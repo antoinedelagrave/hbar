@@ -184,24 +184,6 @@ public enum Repair {
         return NSRange(location: prefix, length: b.count - prefix - suffix)
     }
 
-    /// `range` of `old` as it reads in `new`, one change apart (changedRange): moved by a change
-    /// before it, kept by a change after it, stretched or shrunk by a change touching it
-    /// (\betta's span becomes \beta's). Empty when the change removed it all.
-    public static func carried(_ range: NSRange, from old: String, to new: String) -> NSRange {
-        let written = changedRange(from: old, to: new), removed = changedRange(from: new, to: old)
-        let p = written.location, delta = written.length - removed.length
-        let o = old as NSString, n = new as NSString
-        func letter(_ s: NSString, _ i: Int) -> Bool { i >= 0 && i < s.length && CharacterSet.letters.contains(UnicodeScalar(s.character(at: i)) ?? " ") }
-        // an insertion right after the span continuing its name (\epsilo -> \epsilon), or right
-        // before it ending in a backslash (& -> \&), belongs to it
-        let joins = removed.length == 0 && written.length > 0
-            && (p == NSMaxRange(range) && letter(o, p - 1) && letter(n, p) || p == range.location && n.character(at: NSMaxRange(written) - 1) == 0x5C)
-        if !joins, NSMaxRange(range) <= p { return range }
-        if !joins, range.location >= NSMaxRange(removed) { return NSRange(location: range.location + delta, length: range.length) }
-        let start = min(range.location, p), end = max(NSMaxRange(range), NSMaxRange(removed)) + delta
-        return NSRange(location: start, length: max(0, end - start))
-    }
-
     /// What a fix button says for the repair `old` -> `new`: the whole command it touches as it
     /// reads after the repair (\mahcal -> \mathcal only inserts a t), or, when the repair only
     /// deletes, what it deletes (`removes`: shown struck through). Letters deleted from a

@@ -100,11 +100,11 @@ Each line: the class, where it hides, what guards it now.
   its log at max_print_line (79), and context lines reach error_line (79), so they never wrap
   by default; an arguments field raising error_line above max_print_line (`-cnf-line=`) cuts
   them, and the mark and the sentence name a cut command (`\mathr`). Known limit, manual.
-- Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label, a span
-  carried through it): insertions next to the span, repeated characters around it, control
+- Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label):
+  insertions next to the span, repeated characters around it, control
   symbols (`\&`), surrogate pairs split by the diff (known, unreachable today). Guard:
-  `repairMarksOnlyWhatItWrote`, `fixLabelNamesTheCommandItLeaves`,
-  `errorSpanIsCarriedThroughTheRepair`; a new function on the diff adds those near misses.
+  `repairMarksOnlyWhatItWrote`, `fixLabelNamesTheCommandItLeaves`; a new function on the diff
+  adds those near misses.
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's

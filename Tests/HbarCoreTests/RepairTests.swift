@@ -343,22 +343,6 @@ import Testing
     #expect(label(#"\frac{a}b}"#, #"\frac{a}{b}"#) == "{")
 }
 
-/// Where the error's mark goes once a repair lands: the squiggle settles there.
-@Test func errorSpanIsCarriedThroughTheRepair() {
-    // \betta at 8: the deleted t shrinks it to \beta
-    #expect(Repair.carried(NSRange(location: 8, length: 6), from: #"\hbar + \betta"#, to: #"\hbar + \beta"#) == NSRange(location: 8, length: 5))
-    #expect(Repair.carried(NSRange(location: 4, length: 7), from: #"a + \mahcal{P}"#, to: #"a + \mathcal{P}"#) == NSRange(location: 4, length: 8))
-    // the marked } removed: nothing left
-    #expect(Repair.carried(NSRange(location: 5, length: 1), from: "x^{2}}", to: "x^{2}").length == 0)
-    // a change after the span keeps it, one before moves it
-    #expect(Repair.carried(NSRange(location: 5, length: 1), from: #"\frac{a}{b"#, to: #"\frac{a}{b}"#) == NSRange(location: 5, length: 1))
-    #expect(Repair.carried(NSRange(location: 7, length: 6), from: #"\left( \alpah"#, to: #"\left(\alpah"#) == NSRange(location: 6, length: 6))
-    // an insertion right after the span continuing its name, or right before it making it a
-    // command, belongs to it
-    #expect(Repair.carried(NSRange(location: 0, length: 7), from: #"\epsilo + 1"#, to: #"\epsilon + 1"#) == NSRange(location: 0, length: 8))
-    #expect(Repair.carried(NSRange(location: 7, length: 1), from: "Profit & loss", to: #"Profit \& loss"#) == NSRange(location: 7, length: 2))
-}
-
 /// The model's answers on real formulas (27 Dec corpus eval): it adds content that compiles,
 /// so the compile check passes it. An answer may add commands only for those, and the non-ASCII
 /// characters, it removes; closing a pair (\left \right, \begin \end) and \text around a

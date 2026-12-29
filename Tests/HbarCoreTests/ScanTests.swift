@@ -38,7 +38,6 @@ import Testing
         ("changedRange", { _ = Repair.changedRange(from: $0, to: $0 + "x") }),
         ("fixLabel written", { _ = Repair.fixLabel(from: $0, to: "\\" + $0 + "x") }),
         ("fixLabel deleted", { _ = Repair.fixLabel(from: "\\" + $0 + "x", to: "\\" + $0) }),
-        ("carried", { _ = Repair.carried(NSRange(location: 1, length: 2), from: "\\" + $0 + "x", to: "\\" + $0) }),
         ("Explain.reason file", { _ = Explain.reason(for: "! LaTeX Error: File `" + $0, token: $0) }),
         ("Explain.reason unicode", { _ = Explain.reason(for: "! LaTeX Error: Unicode character " + $0, token: nil) }),
         ("Explain.reason undefined", { _ = Explain.reason(for: "! Undefined control sequence.", token: $0, undefined: ($0, $0)) }),

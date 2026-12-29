@@ -65,14 +65,10 @@ struct CodeEditor: NSViewRepresentable {
         let tv = scroll.documentView as! NSTextView
         (context.coordinator.text, context.coordinator.onTintClick, context.coordinator.onEdit) = ($text, onTintClick, onEdit)
         (context.coordinator.onTintHover, context.coordinator.onTintVisible, context.coordinator.onScroll) = (onTintHover, onTintVisible, onScroll)
-        // a repair landing over the squiggle: where it stood, before the new text removes it
-        let old = tv.string
-        let settling = mark.map { $0.id != context.coordinator.flashed } == true ? context.coordinator.squiggle() : nil
         replaceText(in: tv)
         // after the text it lies in
         if let mark, mark.id != context.coordinator.flashed {
             context.coordinator.flash(mark, in: tv)
-            if let settling { context.coordinator.settle(settling, from: old, in: tv) }
         }
         context.coordinator.tint(tint?.text == tv.string ? tint?.range : nil, flowing: flowing, in: tv)
         context.coordinator.light(box: lit)
@@ -243,10 +239,8 @@ struct CodeEditor: NSViewRepresentable {
                 while !Task.isCancelled, let tv {
                     let t = min(1, (ContinuousClock.now - begin) / .seconds(1))
                     let u = max(0, (t - hold) / (1 - hold))
-                    let alpha = 0.5 * (1 - u * u * (3 - 2 * u)) // smoothstep down
-                    let colour = NSColor(srgbRed: (0x9B + (0x22 - 0x9B) * t) / 255, green: (0xEB + (0x96 - 0xEB) * t) / 255,
-                                         blue: (0x66 + (0xD8 - 0x66) * t) / 255, alpha: alpha)
-                    layout.setRenderingAttributes([.backgroundColor: colour], for: range)
+                    let alpha = 0.35 * (1 - u * u * (3 - 2 * u)) // smoothstep down
+                    layout.setRenderingAttributes([.backgroundColor: Theme.fixGreen.withAlphaComponent(alpha)], for: range)
                     redraw(tv)
                     if t >= 1 { break }
                     try? await Task.sleep(for: .milliseconds(16))
@@ -318,29 +312,6 @@ struct CodeEditor: NSViewRepresentable {
                 return true
             }
             return (lines, boxes, hit)
-        }
-
-        /// The squiggle shown now: its lines and the span under them.
-        @MainActor fileprivate func squiggle() -> (lines: [SpanMark.Segment], range: NSRange)? {
-            guard let mark = tintMark, !mark.isHidden, tinted != nil, let range = lastPlace, !mark.segments.isEmpty else { return nil }
-            return (mark.segments, range)
-        }
-
-        /// A repair landed over the squiggle: a copy of it settles into a straight line under
-        /// the span as the repair left it, turning the fix's green, and fades (while the flash
-        /// lights what was written). Under Reduce Motion it only changes colour and fades.
-        @MainActor fileprivate func settle(_ was: (lines: [SpanMark.Segment], range: NSRange), from old: String, in tv: NSTextView) {
-            let now = Repair.carried(was.range, from: old, to: tv.string)
-            var target: [SpanMark.Segment] = []
-            if let range = textRange(now, in: tv), let layout = tv.textLayoutManager {
-                layout.ensureLayout(for: range)
-                target = measure(range, in: tv).lines
-            }
-            let ghost = SpanMark(frame: tv.bounds)
-            ghost.autoresizingMask = [.width, .height]
-            tv.addSubview(ghost, positioned: .below, relativeTo: nil)
-            ghost.segments = was.lines
-            ghost.settle(to: target, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { [weak ghost] in ghost?.removeFromSuperview() }
         }
 
         /// After a rendering attribute changes with no text change. TextKit 2 draws the text in
@@ -486,51 +457,20 @@ private final class SpanMark: NSView {
 
     /// A sine along each segment, its wavelength stretched to fit whole half-waves, so it ends
     /// where the token does. Sampled every half point: the same points at every phase, which is
-    /// what lets Core Animation interpolate between phases. With `target`, the same points
-    /// spread over the target's line instead (a segment each, the last reused), so a wave can
-    /// turn into another line.
-    static func squiggle(_ segments: [Segment], phase: CGFloat, amplitude: CGFloat = amplitude, target: [Segment] = []) -> CGPath {
+    /// what lets Core Animation interpolate between phases.
+    static func squiggle(_ segments: [Segment], phase: CGFloat) -> CGPath {
         let path = CGMutablePath()
-        for (n, s) in segments.enumerated() {
-            let t = target.isEmpty ? s : target[min(n, target.count - 1)]
+        for s in segments {
             let w = s.x1 - s.x0, halves = max(2, (2 * w / wavelength).rounded()), k = .pi * halves / w
             let steps = max(4, Int((2 * w).rounded()))
             for i in 0...steps {
-                let f = CGFloat(i) / CGFloat(steps), x = s.x0 + w * f
+                let x = s.x0 + w * CGFloat(i) / CGFloat(steps)
                 // flipped: minus is up
-                let p = CGPoint(x: t.x0 + (t.x1 - t.x0) * f, y: t.y - amplitude * sin(k * (x - s.x0) + phase))
+                let p = CGPoint(x: x, y: s.y - amplitude * sin(k * (x - s.x0) + phase))
                 i == 0 ? path.move(to: p) : path.addLine(to: p)
             }
         }
         return path
-    }
-
-    /// The wave flattens onto `target` (where the span went; none: in place) on the panel's
-    /// curve, turning the fix's green, then fades; `still`: colour and fade only.
-    func settle(to target: [Segment], still: Bool, done: @escaping @MainActor () -> Void) {
-        let from = shape.path
-        let to = still ? from : Self.squiggle(segments, phase: 0, amplitude: 0, target: target)
-        var green = shape.strokeColor
-        effectiveAppearance.performAsCurrentDrawingAppearance { green = Theme.fixGreen.cgColor }
-        let c = Motion.curve.map(Float.init)
-        let curve = CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3])
-        let move = Motion.unfoldDuration, total = move + 0.35
-        func step(_ key: String, _ a: Any?, _ b: Any?, begin: Double = 0, length: Double = move) -> CABasicAnimation {
-            let x = CABasicAnimation(keyPath: key)
-            (x.fromValue, x.toValue, x.beginTime, x.duration, x.timingFunction) = (a, b, begin, length, curve)
-            x.fillMode = .both
-            return x
-        }
-        let group = CAAnimationGroup()
-        group.animations = [step("path", from, to), step("strokeColor", shape.strokeColor, green),
-                            step("opacity", 1, 0, begin: move * 0.6, length: total - move * 0.6)]
-        group.duration = total
-        // the end state as the model's, so nothing jumps back when the group ends
-        (shape.path, shape.strokeColor, shape.opacity) = (to, green, 0)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
-        shape.add(group, forKey: "settle")
-        CATransaction.commit()
     }
 }
 
