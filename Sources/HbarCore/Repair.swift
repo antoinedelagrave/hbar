@@ -389,7 +389,10 @@ public enum Repair {
         // unicode-math's names only say what is no typo (above): as targets they renamed real
         // names of other packages (\Lbrack -> \rbrack) once a math font loads it
         for package in packages(in: preamble) where package != "unicode-math" { known.formUnion(Commands.byPackage[package] ?? []) }
-        known.formUnion(definitions(in: preamble))
+        // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
+        for m in preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/) {
+            known.insert(String(m.output.1))
+        }
         // defined here: TeX named the macro whose body holds the undefined command. A known name
         // after one letter is a name of its own (\napprox, \asin, \diff), not a typo of it, unless
         // that letter is doubled (\ccdot)
@@ -400,13 +403,6 @@ public enum Repair {
         let close = known.filter { $0.count >= 4 && $0.lowercased() != letters.lowercased() && oneEdit(letters, $0) }.sorted { Commands.usage[$0, default: 0] > Commands.usage[$1, default: 0] }
         guard let best = close.first, close.count == 1 || Commands.usage[best, default: 0] > Commands.usage[close[1], default: 0] else { return nil }
         return "\\" + best
-    }
-
-    /// The command names a preamble defines (\newcommand, \DeclareMathOperator, \def), without
-    /// the backslash.
-    static func definitions(in preamble: String) -> Set<String> {
-        // the optional brace as its own group after one \s*: two \s* around it re-split every run of blanks
-        Set(preamble.matches(of: /\\(?:(?:re|provide)?newcommand\*?|DeclareMathOperator\*?|def)\s*(?:\{\s*)?\\([A-Za-z]+)/).map { String($0.output.1) })
     }
 
     /// `a` and `b` differ by one edit: a letter wrong, missing, extra, or two neighbours swapped.

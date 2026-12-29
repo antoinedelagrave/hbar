@@ -13,7 +13,7 @@ How a change to Hbar is checked before it lands. Two rules hold it together:
 
 | Change touches | Why it is risky | Review |
 | --- | --- | --- |
-| `HbarCore/Render.swift` (log, stamp), `Repair.swift`, `Syntax.swift`, `LaTeXiT.swift` | Scans text a preamble, a pasted source or a reopened PDF controls | Fresh review + hostile-input timing probe |
+| `HbarCore/Render.swift` (log, stamp), `Repair.swift`, `Explain.swift`, `Syntax.swift`, `LaTeXiT.swift`, any HbarCore file reading TeX's log | Scans text a preamble, a pasted source or a reopened PDF controls | Fresh review + hostile-input timing probe |
 | TeX's process in `Render.swift` (sandbox, limits, environment, flags) | The trust boundary | Fresh review + probe with the real binaries |
 | `HbarApp/` | Look and behaviour | `check.sh` + the UI line below; a short manual check beats a headless probe |
 | README, assets, docs | Stale or contradicting text | Read against what shipped |
@@ -35,7 +35,8 @@ Each line: the class, where it hides, what guards it now.
   is not bounded by TeX's timeout. Guard: `untrustedScansAreLinear` (ScanTests.swift), every
   pure entry point that reads untrusted text against every hostile shape: over 2 s at 2,000
   characters or 5 s at 8,000 fails, and a call over 20 ms at 8,000 is timed at 32,000 (x10
-  fails). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
+  fails, timed again on the fastest of three runs: one run took a busy machine's pause for a
+  quadratic cost). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
   absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
   passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
@@ -46,6 +47,11 @@ Each line: the class, where it hides, what guards it now.
   inputs (a source and a name TeX quotes from it) also gets an entry growing both at once: each
   long alone hid a quadratic search of one in the other. Scans with inputs of their
   own keep their tests (`stampScansAreLinear` through TeX, `readerScansAreLinear` on PDF bytes).
+  `check.sh` fails when a public HbarCore func or init taking text or bytes (String, Substring,
+  StringProtocol, Data, [String], [UInt8]) has no call with its first label in that test's
+  entries and no stated reason in `check.sh` (a missed entry was found by review only). It does
+  not see internal scanners (`errorSummary`, `stopRange`, the misses of past rounds) or scans
+  behind an `Equation` (`render` reads TeX's log): those entries stay the review's.
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
   passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell
   escape. Guard: `timeoutStopsTeX`, `stoppedRenderEndsAtOnce`, `texLimitsItself` (also with an
@@ -71,10 +77,27 @@ Each line: the class, where it hides, what guards it now.
 - The error mark on the wrong token: TeX's `l.` line stops after the whole argument of a macro
   (`\frac{\alpah}{b}` stops at `}`), and an unclosed group is noticed where TeX gives up. Guard:
   `errorsPointIntoTheSource` (RoundTripTests.swift), with cases inside macro arguments.
+- Text built on the marked token (a sentence, a label) assuming the mark is the mistake: TeX
+  often marks a neighbour (the `}` closing `\text{x^2}` or a macro's arguments, a macro whose
+  definition fails). Hand-made (message, token) pairs never show it, and a guess from the
+  preamble's text misreads comments and every defining command it does not list: say what TeX
+  printed (`TeXError.undefined`, from its context line), or show TeX's line. Guard:
+  `explainsWhatTeXMarked` (ExplainTests.swift), pairs produced by real renders, each with a
+  near miss that reads the other way (a commented-out definition, a blank line in math); a new
+  consumer of the mark adds its own.
+- Readers of TeX's message that know one form: the summary starts with `! ` or, under
+  `-file-line-error` (the arguments field's example), `./eq.tex:7: `. Guard:
+  `explainsFileLineErrors`, `errorsPointIntoTheSource`; a new reader adds a case for both.
+- Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label, a span
+  carried through it): insertions next to the span, repeated characters around it, control
+  symbols (`\&`), surrogate pairs split by the diff (known, unreachable today). Guard:
+  `repairMarksOnlyWhatItWrote`, `fixLabelNamesTheCommandItLeaves`,
+  `errorSpanIsCarriedThroughTheRepair`; a new function on the diff adds those near misses.
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's
-  frame for the menu bar's). Manual: name the setting under which they differ.
+  frame for the menu bar's; the editor's current text for the failed render's, which differ
+  while an edit waits for its render). Manual: name the setting under which they differ.
 - UI: cite the HIG page (`docs/hig/`, a local copy of Apple's Human Interface Guidelines, not
   in git); judge crispness at 1x; Esc cancels the current action before it closes; hand-drawn
   controls carry an accessibility representation; an async action runs once at a time. Manual:

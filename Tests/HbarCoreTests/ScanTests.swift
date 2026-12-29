@@ -41,7 +41,13 @@ import Testing
         ("carried", { _ = Repair.carried(NSRange(location: 1, length: 2), from: "\\" + $0 + "x", to: "\\" + $0) }),
         ("Explain.reason file", { _ = Explain.reason(for: "! LaTeX Error: File `" + $0, token: $0) }),
         ("Explain.reason unicode", { _ = Explain.reason(for: "! LaTeX Error: Unicode character " + $0, token: nil) }),
-        ("Explain.reason preamble", { _ = Explain.reason(for: "! Undefined control sequence.", token: #"\sgn"#, preamble: $0) }),
+        ("Explain.reason undefined", { _ = Explain.reason(for: "! Undefined control sequence.", token: $0, undefined: ($0, $0)) }),
+        // reaches the file:line: prefix
+        ("Explain.reason bare", { _ = Explain.reason(for: $0, token: $0) }),
+        ("undefinedCommand log", { _ = undefinedCommand(inLog: "! Undefined control sequence.\n" + $0) }),
+        // release tags come from the network
+        ("versionNumbers", { _ = versionNumbers($0) }),
+        ("isNewer", { _ = isNewer("v" + $0, than: "0.5.0") }),
         ("tokens", { _ = LaTeXSyntax.tokens(in: $0) }),
         ("toggleComment", { _ = LaTeXSyntax.toggleComment($0) }),
         ("unresolvedReferences", { _ = unresolvedReferences(inLog: $0) }),
@@ -88,6 +94,7 @@ import Testing
         let d = ContinuousClock.now - start
         return Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
     }
+    func fastest(_ work: () -> Void) -> Double { (0..<3).map { _ in seconds(work) }.min() ?? 0 }
     for input in inputs {
         let (tiny, small) = (input.make(2000), input.make(8000))
         for (entry, work) in entries {
@@ -98,7 +105,10 @@ import Testing
             let t = seconds { work(small) }
             guard t > 0.02 else { continue }
             guard t < 5 else { Issue.record("\(entry) on \(input.name): over 5 s at 8,000 characters"); continue }
-            let ratio = seconds { work(input.make(32000)) } / seconds { work(small) }
+            // a ratio over 10 is timed again on the fastest of three runs: one run took a busy
+            // machine's pause for a quadratic cost
+            var ratio = seconds { work(input.make(32000)) } / t
+            if ratio >= 10 { ratio = fastest { work(input.make(32000)) } / fastest { work(small) } }
             #expect(ratio < 10, "\(entry) on \(input.name): x\(Int(ratio)) for x4 input")
         }
     }

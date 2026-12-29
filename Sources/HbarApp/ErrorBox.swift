@@ -227,7 +227,7 @@ struct ErrorBox: View {
             let token = model.errorSpan.map { ($0.text as NSString).substring(with: $0.range) }
             Capped(width: Self.reasonWidth) {
                 VStack(alignment: .leading, spacing: 2) {
-                    if message.isError, let reason = Explain.reason(for: message.text, token: token, preamble: model.preamble) {
+                    if message.isError, let reason = Explain.reason(for: message.text, token: token, undefined: model.errorUndefined) {
                         Text(reason.title).fontWeight(.semibold).foregroundStyle(Theme.error)
                         Text(Self.styled(reason.body)).foregroundStyle(Theme.text)
                     } else {

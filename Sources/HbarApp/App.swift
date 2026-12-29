@@ -423,6 +423,8 @@ final class Model {
     var error: String?
     /// Where TeX stopped in the source that failed, for the editor to tint.
     var errorSpan: EditorSpan?
+    /// The failed render's `TeXError.undefined`, read with `error` only.
+    var errorUndefined: (name: String, macro: String?)?
     /// What the Repair button would work on: the render that failed (when a rule or the model
     /// can try), or references that printed ??; nil hides the button.
     var repairable: (job: Job, problem: Problem)?
@@ -696,6 +698,7 @@ final class Model {
         case .failure(let e):
             error = "\(e)"
             errorSpan = (e as? TeXError)?.sourceRange.map { EditorSpan(range: $0, text: job.equation.source) }
+            errorUndefined = (e as? TeXError)?.undefined
             quickFix = nil
             if aiReady, let tex = e as? TeXError, Repair.canTry(job.equation, error: tex) {
                 repairable = (job, .error(tex))

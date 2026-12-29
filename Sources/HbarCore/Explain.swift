@@ -5,9 +5,10 @@ import Foundation
 /// sets in monospace). TeX's own text stays the tooltip.
 public enum Explain {
     /// nil for a message it does not know, or one whose sentence needs the marked source text
-    /// (`token`) when there is none. `preamble`: a marked command it defines is not the one TeX
-    /// could not find, which sits in its definition.
-    public static func reason(for message: String, token: String?, preamble: String = "") -> (title: String, body: String)? {
+    /// (`token`) when there is none. `undefined`: TeX's name for the command it could not find
+    /// and the macro whose definition uses it (`TeXError.undefined`); the token may be a
+    /// neighbour, so an undefined command is named from it only.
+    public static func reason(for message: String, token: String?, undefined: (name: String, macro: String?)? = nil) -> (title: String, body: String)? {
         let line = message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? message
         // "! " or, under -file-line-error, "./eq.tex:7: " (Render's isErrorLine)
         let text = line.hasPrefix("! ") ? String(line.dropFirst(2))
@@ -18,10 +19,9 @@ public enum Explain {
         }
 
         if text.hasPrefix("Undefined control sequence") {
-            if let token, token.hasPrefix("\\"), Repair.definitions(in: preamble).contains(String(token.dropFirst())) {
-                return ("Undefined command", "The preamble's definition of \(code(token)) uses a command that is not defined.")
-            }
-            return needing("Undefined command") { "\($0) is not defined." }
+            guard let undefined else { return nil }
+            guard let macro = undefined.macro else { return ("Undefined command", "\(code(undefined.name)) is not defined.") }
+            return ("Undefined command", "\(code(undefined.name)) is not defined; the definition of \(code(macro)) uses it.")
         }
         if text.hasPrefix("Extra },") {
             return ("Extra }", "This `}` closes no group.")
@@ -51,8 +51,10 @@ public enum Explain {
             return ("Double subscript", "Two subscripts in a row: group one, as in `x_{a_b}`.")
         }
         if text.hasPrefix("Missing $ inserted") {
+            // no mark: often a blank line that ended the math, the opposite of this sentence
+            guard let token else { return nil }
             // TeX often marks where it noticed (the } closing a \text), not what needs math
-            guard let token, token.hasPrefix("\\") || token == "^" || token == "_" else {
+            guard token.hasPrefix("\\") || token == "^" || token == "_" else {
                 return ("Math outside math", "Something here works in math only.")
             }
             return ("Math outside math", "\(code(token)) works in math only.")

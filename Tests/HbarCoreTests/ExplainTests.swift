@@ -7,7 +7,6 @@ import Testing
 /// characters cover about 95%), and none for a message it does not know: the box then shows TeX's
 /// own line.
 @Test(arguments: [
-    (#"! Undefined control sequence."#, #"\mahcal"#, "Undefined command", #"`\mahcal` is not defined."#),
     ("! Extra }, or forgotten $.", "}", "Extra }", "This `}` closes no group."),
     (#"! Extra }, or forgotten \right."#, "}", "Extra }", "This `}` closes no group."),
     ("! Missing } inserted.", "{", "Missing }", "A group opened by `{` is never closed."),
@@ -32,31 +31,58 @@ func explainsTeXMessages(message: String, token: String?, title: String, body: S
 @Test func leavesUnknownMessagesToTeX() {
     #expect(Explain.reason(for: "! Something new happened.", token: "x") == nil)
     // no token where the sentence needs one: TeX's line rather than a sentence with a hole
-    #expect(Explain.reason(for: "! Undefined control sequence.", token: nil) == nil)
+    #expect(Explain.reason(for: "! Missing $ inserted.", token: nil) == nil)
+    // no name from TeX: TeX's line rather than a guess from the mark
+    #expect(Explain.reason(for: "! Undefined control sequence.", token: #"\sgn"#) == nil)
+}
+
+/// TeX names the command it could not find, and the macro whose definition uses it: the sentence
+/// names those, not the marked token (`}` after `\norm{x}`).
+@Test func explainsUndefinedCommands() {
+    let message = "! Undefined control sequence."
+    #expect(Explain.reason(for: message, token: #"\mahcal"#, undefined: (#"\mahcal"#, nil))?.title == "Undefined command")
+    #expect(Explain.reason(for: message, token: #"\mahcal"#, undefined: (#"\mahcal"#, nil))?.body == #"`\mahcal` is not defined."#)
+    #expect(Explain.reason(for: message, token: "}", undefined: (#"\rVrt"#, #"\norm"#))?.body
+        == #"`\rVrt` is not defined; the definition of `\norm` uses it."#)
 }
 
 /// TeX's message under -file-line-error (the form the arguments field suggests) reads the same.
 @Test func explainsFileLineErrors() {
-    #expect(Explain.reason(for: "./eq.tex:7: Undefined control sequence.", token: #"\x"#)?.title == "Undefined command")
+    #expect(Explain.reason(for: "./eq.tex:7: Undefined control sequence.", token: #"\x"#, undefined: (#"\x"#, nil))?.title == "Undefined command")
     #expect(Explain.reason(for: "./eq.tex:7: Extra }, or forgotten $.", token: "}")?.title == "Extra }")
 }
 
 /// What TeX marks is often a neighbour of the mistake: the sentence must not blame it. Real
-/// renders, so the token is the one the box gets.
+/// renders, so the message, token and name are the ones the box gets; each case with a near miss
+/// that reads the other way.
 @Test func explainsWhatTeXMarked() throws {
-    func reason(_ source: String, preamble: String = Equation.defaultPreamble) throws -> (title: String, body: String)? {
-        let eq = Equation(source: source, preamble: preamble)
+    func reason(_ source: String, defining: String = "", mode: Mode = .display) throws -> (title: String, body: String)? {
+        let eq = Equation(source: source, preamble: Equation.defaultPreamble + defining + "\n", mode: mode)
         let e = try #require(#expect(throws: TeXError.self) { try render(eq) })
         let token = e.sourceRange.map { (source as NSString).substring(with: $0) }
-        return Explain.reason(for: e.summary, token: token, preamble: preamble)
+        return Explain.reason(for: e.summary, token: token, undefined: e.undefined)
     }
     // TeX marks the } closing \text, not the ^ that needs math
     let text = try reason(#"\text{x^2}"#)
     #expect(text?.title == "Math outside math")
     #expect(text?.body.contains("`}`") == false)
-    // \sgn is defined: the undefined command is in its definition
-    let pre = Equation.defaultPreamble + #"\newcommand{\sgn}{\operatornme{sgn}}"# + "\n"
-    let sgn = try reason(#"\sgn x"#, preamble: pre)
-    #expect(sgn?.body.contains(#"`\sgn` is not defined"#) == false)
-    #expect(sgn?.body.contains(#"`\sgn`"#) == true)
+    // a blank line ends the math: nothing in the source works in math only
+    #expect(try reason("a\n\nb") == nil)
+    #expect(try reason("a\n\nb", mode: .inline) == nil)
+
+    // the undefined command is in the definition of the marked one, whatever defines it
+    let typo = #"`\operatornme` is not defined; the definition of `\sgn` uses it."#
+    #expect(try reason(#"\sgn x"#, defining: #"\newcommand{\sgn}{\operatornme{sgn}}"#)?.body == typo)
+    #expect(try reason(#"\sgn x"#, defining: #"\DeclareRobustCommand{\sgn}{\operatornme{sgn}}"#)?.body == typo)
+    #expect(try reason(#"\sgn x"#, defining: #"\NewDocumentCommand{\sgn}{}{\operatornme{sgn}}"#)?.body == typo)
+    // or of a macro with arguments, where TeX marks the } closing them
+    #expect(try reason(#"\norm{x}"#, defining: #"\newcommand{\norm}[1]{\lVert #1\rVrt}"#)?.body
+        == #"`\rVrt` is not defined; the definition of `\norm` uses it."#)
+    #expect(try reason(#"\abs{x}"#, defining: #"\usepackage{mathtools}\DeclarePairedDelimiter\abs{\lvert}{\rvrt}"#)?.body
+        == #"`\rvrt` is not defined."#)
+    // near misses: a definition TeX never reads leaves the marked command undefined
+    #expect(try reason(#"\sgn x"#, defining: #"% \newcommand{\sgn}{\operatorname{sgn}}"#)?.body == #"`\sgn` is not defined."#)
+    #expect(try reason(#"\sgn x"#, defining: #"\iffalse\newcommand{\sgn}{\operatorname{sgn}}\fi"#)?.body == #"`\sgn` is not defined."#)
+    // and one in an argument is the marked one
+    #expect(try reason(#"\frac{\alpah}{b}"#)?.body == #"`\alpah` is not defined."#)
 }

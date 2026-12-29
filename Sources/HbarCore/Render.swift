@@ -12,6 +12,9 @@ public struct TeXError: Error, CustomStringConvertible {
     /// read (an undefined command, the `^` of a double superscript). nil when the error is
     /// outside the source or TeX's context line does not match it.
     public var sourceRange: NSRange?
+    /// For "Undefined control sequence": the command TeX could not find, and the macro whose
+    /// definition uses it (`undefinedCommand(inLog:)`). The marked source may be a neighbour.
+    public var undefined: (name: String, macro: String?)?
     public var description: String { summary }
 }
 
@@ -36,6 +39,7 @@ public func renderReporting(_ eq: Equation, options: CompileOptions = CompileOpt
         (pdf, log) = try compile(before + eq.source + after, options: options, stop: stop)
     } catch var error as TeXError where error.fromLog {
         error.sourceRange = stopRange(inLog: error.log, before: before, source: eq.source)
+        error.undefined = undefinedCommand(inLog: error.log)
         throw error
     }
     let classSize = log.firstMatch(of: /Preview: Fontsize (\d+(?:\.\d+)?)pt/).flatMap { Double($0.1) } ?? 10
@@ -350,6 +354,19 @@ func stopRange(inLog log: String, before: String, source: String) -> NSRange? {
 
 /// TeX ends a line at \n, \r or \r\n (one Character in Swift).
 private func isBreak(_ c: Character) -> Bool { c == "\n" || c == "\r" || c == "\r\n" }
+
+/// `TeXError.undefined`. TeX's first context line under the error ends with the command it could
+/// not find, and starts with a macro's name when the command is in that macro's definition:
+/// `\sgn ->\operatornme`, `\norm #1->\lVert #1\rVrt`, `\sgn code ->` (\NewDocumentCommand); not
+/// `<argument> \rvrt` or `l.8 ... \sgn`. nil for another error, or a line ending in no control
+/// word (`\@foo`, a non-ASCII name): the box then shows TeX's line.
+func undefinedCommand(inLog log: String) -> (name: String, macro: String?)? {
+    let lines = log.components(separatedBy: "\n")
+    guard let i = lines.firstIndex(where: isErrorLine), lines[i].contains("Undefined control sequence"),
+          i + 1 < lines.count, case let top = lines[i + 1], let name = endingCommand(top) else { return nil }
+    let macro = top.prefixMatch(of: /\\[A-Za-z@]+/).map { String($0.output) }
+    return (name, macro)
+}
 
 /// The `\name` a context line ends with, nil if none (or longer than TeX prints).
 private func endingCommand(_ line: String) -> String? {
