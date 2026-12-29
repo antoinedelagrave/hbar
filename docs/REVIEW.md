@@ -86,12 +86,15 @@ Each line: the class, where it hides, what guards it now.
   definition fails). Hand-made (message, token) pairs never show it, and a guess from the
   preamble's text misreads comments and every defining command it does not list: say what TeX
   printed (`TeXError.undefined`, from its context line), or show TeX's line. The repair rules
-  read the marked command too (`Repair.undefinedCommand(in:)`, TeX's `l.` line): when TeX says
-  the command is in a macro's definition, no rule edits the source. Guard:
-  `explainsWhatTeXMarked` (ExplainTests.swift), pairs produced by real renders, each with a
-  near miss that reads the other way (a commented-out definition, a blank line in math);
-  `rulesLeaveADefinitionAlone` (RepairTests.swift; `repairNearMisses` runs the default preamble
-  only); a new consumer of the mark adds its own.
+  edit the last command of TeX's `l.` line (`Repair.undefinedCommand(in:)`), which is not always
+  the one TeX names: a macro whose definition uses it (`\sgn ->`), also inside an argument
+  there (`\ensuremath{\operatornme{..}}`, where TeX's top line reads `<argument>`, not the
+  macro), or a neighbour (`\frac\alpah\beta`). No rule edits a command other than the one TeX
+  names. Guard: `explainsWhatTeXMarked` (ExplainTests.swift), pairs produced by real renders,
+  each with a near miss that reads the other way (a commented-out definition, a blank line in
+  math); `rulesLeaveADefinitionAlone` (RepairTests.swift, with bodies where the command comes
+  first and inside an argument, and a macro storing the source's command, whose fix stays;
+  `repairNearMisses` runs the default preamble only); a new consumer of the mark adds its own.
 - Readers of TeX's message that know one form: the summary starts with `! ` or, under
   `-file-line-error` (the arguments field's example), `./eq.tex:7: `. Guard:
   `explainsFileLineErrors`, `errorsPointIntoTheSource`, `explainsWhatTeXMarked` (a render with

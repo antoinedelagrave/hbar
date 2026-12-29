@@ -63,6 +63,11 @@ import Testing
     #expect(try await rules(#"\arccot x"#, defining: #"\NewDocumentCommand{\arccot}{}{\operatornme{arccot}}"#) == [])
     #expect(try await rules(#"\arccot x"#, defining: #"\gdef\arccot{\operatornme{arccot}}"#) == [])
     #expect(try await rules(#"\R"#, defining: #"\newcommand{\R}{\mathscr{R}}"#) == [])
+    // inside an argument of the definition: TeX's top line is <argument>, not the macro
+    #expect(try await rules(#"\arccot x"#, defining: #"\DeclareRobustCommand{\arccot}{\ensuremath{\operatornme{arccot}}}"#) == [])
+    #expect(try await rules(#"\R^n"#, defining: #"\newcommand{\R}{\ensuremath{\mathscr{R}}}"#) == [])
+    // near miss: a macro stores the source's command, which TeX names: the fix is in the source
+    #expect(try await rules(#"\setx\alpah"#, defining: #"\newcommand{\setx}[1]{\def\x{#1}\x}"#) == [#"\setx\alpha"#])
     // near miss: undefined in the source, the macro unrelated
     #expect(try await rules(#"\arccot x + \betta"#, defining: #"\DeclareRobustCommand{\arccot}{\operatorname{arccot}}"#) == [#"\arccot x + \beta"#])
 }
