@@ -449,7 +449,7 @@ final class Model {
     }
     /// The last repair found nothing that compiles, or failed; cleared by the next render.
     var repairNote: String?
-    /// The span the shown repair wrote, for the source editor to flash.
+    /// The span the shown repair wrote, or around what it deleted, for the source editor to flash.
     var repairMark: EditorMark?
     /// The error box is open under this rectangle on screen (the underlined token, or the
     /// indicator); BoxLayer draws it. Closed by an edit, Esc, a click outside, or Accept.
@@ -791,7 +791,7 @@ final class Model {
     private func write(_ fixed: String) {
         let original = source
         source = fixed
-        repairMark = EditorMark(range: Repair.changedRange(from: original, to: fixed))
+        repairMark = EditorMark(range: Repair.markedRange(from: original, to: fixed))
         // the old error goes now: the fix compiled, and its own render waits for the debounce
         error = nil
         errorSpan = nil
@@ -807,7 +807,7 @@ final class Model {
         pending.shown = (pending.shown + 1) % pending.proposals.count
         repair = pending // before the source, so its didSet sees the shown proposal
         source = pending.fixed
-        repairMark = EditorMark(range: Repair.changedRange(from: pending.original, to: pending.fixed))
+        repairMark = EditorMark(range: Repair.markedRange(from: pending.original, to: pending.fixed))
     }
 
     func revertRepair() {

@@ -185,6 +185,28 @@ public enum Repair {
         return NSRange(location: prefix, length: b.count - prefix - suffix)
     }
 
+    /// The span to flash for the repair `old` -> `new`: what it wrote; when it only deleted, the
+    /// command it renamed (as `fixLabel` names it), else the characters on each side of the cut.
+    public static func markedRange(from old: String, to new: String) -> NSRange {
+        let written = changedRange(from: old, to: new)
+        guard written.length == 0, old != new else { return written }
+        if let command = renamed(from: old, to: new) { return command }
+        let n = new as NSString
+        let start = max(0, written.location - 1), end = min(n.length, written.location + 1)
+        return n.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+    }
+
+    /// The command a deletion renamed, in `new` (\betta -> \beta: `\beta`): letters taken out of
+    /// a name. Nil when the repair wrote something or deleted anything else.
+    private static func renamed(from old: String, to new: String) -> NSRange? {
+        let o = old as NSString, n = new as NSString
+        guard changedRange(from: old, to: new).length == 0 else { return nil }
+        let deleted = changedRange(from: new, to: old)
+        let command = wholeCommand(NSRange(location: deleted.location, length: 0), in: n)
+        let letters = o.substring(with: deleted).unicodeScalars.allSatisfy(CharacterSet.letters.contains)
+        return letters && command.length > 1 && n.character(at: command.location) == 0x5C ? command : nil
+    }
+
     /// What a fix button says for the repair `old` -> `new`: the whole command it touches as it
     /// reads after the repair (\mahcal -> \mathcal only inserts a t), or, when the repair only
     /// deletes, what it deletes (`removes`: shown struck through). Letters deleted from a
@@ -194,13 +216,8 @@ public enum Repair {
         let o = old as NSString, n = new as NSString
         let written = changedRange(from: old, to: new)
         var (text, range, removes) = (n, wholeCommand(written, in: n), false)
-        if written.length == 0 {
-            let deleted = changedRange(from: new, to: old)
-            let renamed = wholeCommand(NSRange(location: deleted.location, length: 0), in: n)
-            let letters = o.substring(with: deleted).unicodeScalars.allSatisfy(CharacterSet.letters.contains)
-            if !(letters && renamed.length > 1 && n.character(at: renamed.location) == 0x5C) {
-                (text, range, removes) = (o, deleted, true)
-            }
+        if written.length == 0, renamed(from: old, to: new) == nil {
+            (text, range, removes) = (o, changedRange(from: new, to: old), true)
         }
         let flat = text.substring(with: range).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         // a long one cut in the middle: both ends say where the fix starts and ends

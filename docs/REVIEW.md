@@ -105,9 +105,10 @@ Each line: the class, where it hides, what guards it now.
   them, and the mark and the sentence name a cut command (`\mathr`). Known limit, manual.
 - Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label):
   insertions next to the span, repeated characters around it, control
-  symbols (`\&`), surrogate pairs split by the diff (known, unreachable today). Guard:
-  `repairMarksOnlyWhatItWrote`, `fixLabelNamesTheCommandItLeaves`; a new function on the diff
-  adds those near misses.
+  symbols (`\&`), surrogate pairs split by the diff (known, unreachable today), and the empty
+  span of a repair that only deleted, reaching a consumer that needs a length (the flash showed
+  nothing). Guard: `repairMarksOnlyWhatItWrote` (with `markedRange`'s deletions),
+  `fixLabelNamesTheCommandItLeaves`; a new function on the diff adds those near misses.
 - A fix applied to one element and missed on its siblings with the same property (an edge on
   cards, not on the button with the same fill). Manual: grep every user of the property.
 - A value source swapped for one that is equal only under the current settings (the screen's

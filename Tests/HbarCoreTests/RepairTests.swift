@@ -316,6 +316,12 @@ import Testing
     // offsets in UTF-16, as NSTextView counts: the emoji is two units
     #expect(Repair.changedRange(from: "😀 \\alpah", to: "😀 \\alpha") == NSRange(location: 7, length: 2))
     #expect(Repair.changedRange(from: "same", to: "same").length == 0)
+    // a repair that only deleted: the command it renamed, else a character each side of the cut
+    #expect(Repair.markedRange(from: #"\hbar + \betta"#, to: #"\hbar + \beta"#) == NSRange(location: 8, length: 5))
+    #expect(Repair.markedRange(from: "x^{2}}", to: "x^{2}") == NSRange(location: 4, length: 1))
+    #expect(Repair.markedRange(from: #"x \ref{a} y"#, to: "x  y") == NSRange(location: 1, length: 2))
+    #expect(Repair.markedRange(from: "}\u{1F600}", to: "\u{1F600}") == NSRange(location: 0, length: 2))
+    #expect(Repair.markedRange(from: #"\alpah + 1"#, to: #"\alpha + 1"#) == NSRange(location: 4, length: 2))
 }
 
 /// What the error box's fix button says: the whole command the repair touches as it reads
