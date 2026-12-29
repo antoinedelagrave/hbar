@@ -696,6 +696,8 @@ final class Model {
             repairable = unresolved.isEmpty || !aiReady ? nil : (job, .unresolved(unresolved))
             lastRender = "\(job.options.engine.rawValue), " + String(format: "%.2f s", Date().timeIntervalSince(start))
         case .failure(let e):
+            // the last good render is not this source's
+            pdf = nil
             error = "\(e)"
             errorSpan = (e as? TeXError)?.sourceRange.map { EditorSpan(range: $0, text: job.equation.source) }
             errorUndefined = (e as? TeXError)?.undefined
