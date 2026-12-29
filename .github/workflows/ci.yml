@@ -34,10 +34,20 @@ jobs:
       # repository until the basictex cask catches up; meanwhile point tlmgr at the previous
       # year's frozen archive (`tlmgr option repository
       # https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/YEAR/tlnet-final`).
+      # tlmgr's default repository, mirror.ctan.org, sends each call to a mirror of its choice:
+      # a dead one hung this step 14 minutes, then failed it. So each try pins one mirror (the
+      # update and the install then read the same database) and drops it after 5 minutes.
       - run: |
           brew install --cask basictex
-          sudo /Library/TeX/texbin/tlmgr update --self
-          sudo /Library/TeX/texbin/tlmgr install preview lualatex-math
+          tlmgr() { sudo perl -e 'alarm shift; exec @ARGV' 300 /Library/TeX/texbin/tlmgr "$@"; }
+          for mirror in https://mirrors.mit.edu/CTAN https://mirrors.rit.edu/CTAN https://ctan.math.illinois.edu https://mirror.ctan.org; do
+            repo="$mirror/systems/texlive/tlnet"
+            if tlmgr option repository "$repo" && tlmgr update --self && tlmgr install preview lualatex-math; then
+              ok=1; break
+            fi
+            echo "::warning::tlmgr failed with $repo"
+          done
+          [ -n "$ok" ] || exit 1
           brew install --cask --fontdir=/Library/Fonts font-libertinus
       # xelatex asks macOS for fonts by name (lualatex scans the folders itself), and macOS
       # registers newly copied fonts a moment later: run right after the install, xelatex found
