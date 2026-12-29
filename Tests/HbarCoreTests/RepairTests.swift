@@ -321,6 +321,9 @@ import Testing
         Repair.fixLabel(from: old, to: new).map { ($0.removes ? "-" : "") + $0.text }
     }
     #expect(label(#"a + \mahcal{P}"#, #"a + \mathcal{P}"#) == #"\mathcal"#)
+    // a long one (a pasted environment unwrapped) keeps both ends: where the fix starts and ends
+    #expect(label("\\begin{equation}\n  i\\hbar\\frac{\\partial}{\\partial t}\\Psi = \\hat{H}\\Psi\n\\end{equation}",
+                  #"i\hbar\frac{\partial}{\partial t}\Psi = \hat{H}\Psi"#) == #"i\hbar\frac{\… = \hat{H}\Psi"#)
     // letters taken out of a name rename it: the new name, not the old one struck
     #expect(label(#"\hbar + \betta"#, #"\hbar + \beta"#) == #"\beta"#)
     #expect(label(#"\alphaa + b"#, #"\alpha + b"#) == #"\alpha"#)

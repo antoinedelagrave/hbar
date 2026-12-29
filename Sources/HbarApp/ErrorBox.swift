@@ -83,19 +83,42 @@ struct BoxLayer: View {
             if let anchor = model.boxAnchor, let span = space.local(anchor) {
                 // held by the edge aligned with the token, so it can grow without moving it
                 let right = span.minX + Self.widest <= geo.size.width
-                let edge = right ? span.minX : span.maxX
-                ErrorBox(model: model)
-                    .boxCard()
-                    .background(AnchorReader(view: model.boxView))
-                    .onHover { model.hover(box: $0) }
-                    .onDisappear { model.hover(box: false) }
-                    .frame(width: right ? max(0, geo.size.width - edge) : edge, alignment: right ? .topLeading : .topTrailing)
-                    .offset(x: right ? edge : 0, y: span.maxY + Self.gap)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: right ? .topLeading : .topTrailing)))
+                BoxPlacement(token: span, right: right, gap: Self.gap) {
+                    ErrorBox(model: model)
+                        .boxCard()
+                        .background(AnchorReader(view: model.boxView))
+                        .onHover { model.hover(box: $0) }
+                        .onDisappear { model.hover(box: false) }
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: right ? .topLeading : .topTrailing)))
             }
         }
         .background(AnchorReader(view: space))
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.boxAnchor)
+    }
+}
+
+/// The box under the token, its start at the token's start (`right`) or its end at the token's
+/// end, then moved as little as keeps it in the panel, and no wider than the panel: a long fix
+/// shortens instead of running off the edge.
+private struct BoxPlacement: Layout {
+    let token: CGRect
+    let right: Bool
+    let gap: Double
+    /// From the panel's edges: the card's shadow stays inside.
+    static let margin = 6.0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard let box = subviews.first else { return }
+        let room = max(0, bounds.width - 2 * Self.margin)
+        let width = min(box.sizeThatFits(.unspecified).width, room)
+        let x = min(max(right ? token.minX : token.maxX - width, Self.margin), Self.margin + room - width)
+        box.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + token.maxY + gap),
+                  proposal: ProposedViewSize(width: width, height: nil))
     }
 }
 
@@ -137,6 +160,8 @@ struct ErrorBox: View {
     static let reasonWidth = 260.0
     /// The typeset fix shrinks past this.
     static let typesetWidth = 140.0
+    /// Shrunk below this (15 pt type to 9 pt), the typeset fix is left out: unreadable.
+    static let readableScale = 0.6
     /// The top row's height, the fix cell's and the capsules' alike.
     static let rowHeight = 30.0
 
@@ -151,8 +176,8 @@ struct ErrorBox: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
         }
-        // its ideal size: a Divider takes all the width it is offered
-        .fixedSize()
+        // its ideal height; its width, the ideal or the panel's (BoxPlacement)
+        .fixedSize(horizontal: false, vertical: true)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.unfold, value: model.repair != nil)
     }
 
@@ -180,13 +205,18 @@ struct ErrorBox: View {
                             .font(Font(Theme.code).weight(.semibold))
                             .strikethrough(fix.removes)
                             .foregroundStyle(Theme.fix)
+                            // a long fix (a pasted environment unwrapped) shortens on one line
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         // what the formula becomes: the code and its output differ in LaTeX
-                        if let typeset = model.quickFixImage {
-                            let image = Image(nsImage: typeset.image).resizable().scaledToFit()
+                        if let typeset = model.quickFixImage,
+                           case let scale = min(1, Self.typesetWidth / typeset.size.width, (Self.rowHeight - 4) / typeset.size.height),
+                           scale >= Self.readableScale {
+                            let image = Image(nsImage: typeset.image).resizable()
                             Group {
                                 if scheme == .dark { image.colorInvert().hueRotation(.degrees(180)) } else { image }
                             }
-                            .frame(maxWidth: min(typeset.size.width, Self.typesetWidth), maxHeight: min(typeset.size.height, Self.rowHeight - 4))
+                            .frame(width: typeset.size.width * scale, height: typeset.size.height * scale)
                             .accessibilityHidden(true)
                         }
                     }

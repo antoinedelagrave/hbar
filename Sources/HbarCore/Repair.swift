@@ -220,7 +220,8 @@ public enum Repair {
             }
         }
         let flat = text.substring(with: range).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        return (flat.count > 28 ? flat.prefix(27) + "…" : flat, removes)
+        // a long one cut in the middle: both ends say where the fix starts and ends
+        return (flat.count > 28 ? flat.prefix(13) + "…" + flat.suffix(14) : flat, removes)
     }
 
     /// `range` grown into the name it is part of: over the letters before it when it starts with
