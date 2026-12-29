@@ -237,8 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hostHeight: NSLayoutConstraint!
     private var unfolding = false
     private var placedPreamble = false
-    /// The glass's height when an opening starts: the top row and its padding.
-    private static let foldedHeight = 48.0
+    /// The glass's height when an opening starts: the top row (24 pt) and the glass's inset.
+    private static let foldedHeight = 24 + 2 * EditorView.inset
 
     /// The glass's right edge from the screen's: on a 1512 pt MacBook display it meets the
     /// clock's left edge (clock at x 1378-1492, measured), clear of the corner. A fixed distance,
@@ -894,9 +894,12 @@ struct EditorView: View {
     /// read as wide. Groups split by a divider keep the default around it.
     private static let iconSpacing = 6.0
 
+    /// From the glass's edges to the boxes (his call: 12 read as a thick border).
+    static let inset = 8.0
+
     var body: some View {
         editor
-            .padding(12)
+            .padding(Self.inset)
             .frame(width: 560)
             // the error box, over everything in the panel but outside the editor's clipping
             .overlay { BoxLayer(model: model) }
