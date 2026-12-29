@@ -73,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         s.onClose = { [weak self] in self?.settingsClosed() }
         // a pinned panel (.statusBar) would cover the settings: normal level while they are in use
         s.onFront = { [weak self] front in self?.panel.level = front ? .normal : .statusBar }
+        s.avoid = { [weak self] in
+            guard let self, panel.isVisible else { return nil }
+            return panel.frame.insetBy(dx: Self.margin, dy: 0) // the glass, not its shadow's margin
+        }
         return s
     }()
 
@@ -83,7 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.onResize = { [weak self] in Task { @MainActor in self?.place() } }
         panel.contentView = backdrop(around: host)
         panel.delegate = self
-        panel.onClose = { [weak self] in self?.close() }
+        // closed on purpose (icon, shortcut, ⌘W, Esc), pinned or not
+        panel.onClose = { [weak self] in self?.hide() }
         // Esc stops a repair, then closes the error box, then the panel (HIG keyboards.md:28:
         // Esc cancels the current action)
         panel.dismissFirst = { [weak self] in
@@ -151,20 +156,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func toggle() {
-        if panel.isVisible { close() } else { show() }
+        if panel.isVisible { hide() } else { show() }
     }
 
-    /// Closed on purpose (icon, shortcut, ⌘W, Esc), pinned or not: closing the settings must
-    /// not bring it back.
-    private func close() {
-        panelBeforeSettings = false
-        hide()
-    }
-
-    /// `unfold` false: back at once, as it was (the settings closing).
-    private func show(unfold: Bool = true) {
+    private func show() {
         // every opening unfolds from the top row (chosen over motion.md:16)
-        place(unfoldFrom: unfold ? Self.foldedHeight : nil)
+        place(unfoldFrom: Self.foldedHeight)
         panel.makeKeyAndOrderFront(nil)
         // summon then type: put the cursor in the source editor (the preamble's may sit above it)
         panel.makeFirstResponder(sourceTextView(in: host))
@@ -176,18 +173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSColorPanel.shared.orderOut(nil)
     }
 
-    /// ⌘, the App menu and the gear. Activating the app takes the keys from the panel, which
-    /// closes like the system's menus do when their Settings item opens a window; it comes
-    /// back when the settings close, if it was open (the gear, or ⌘, from the panel).
+    /// ⌘, the App menu and the gear. The panel stays open while the settings are, whichever
+    /// window has the keys, so a change shows in it at once (the editors' colours); the
+    /// settings open beside it (SettingsWindow.avoid).
     @objc func showSettings() {
-        panelBeforeSettings = panel.isVisible
         settings.show()
     }
-    private var panelBeforeSettings = false
+    /// Back to the panel, if it is open: a click elsewhere then closes it, as before.
     private func settingsClosed() {
-        // a pinned panel never closed: showing it again would fold it and replay the unfold
-        if panelBeforeSettings && !panel.isVisible { show(unfold: false) }
-        panelBeforeSettings = false
+        if panel.isVisible { panel.makeKeyAndOrderFront(nil) }
     }
 
     @objc func showAbout() { About.show() }
@@ -321,12 +315,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidResignKey(_: Notification) {
         // pinned: stays open over the other windows (its level is .statusBar) until unpinned
-        // or closed from the icon, the shortcut, ⌘W or Esc
-        if model.pinned { return }
-        // like a popover: a click elsewhere closes it. The colour panel is not elsewhere;
-        // the next key window is only known after this call
+        // or closed from the icon, the shortcut, ⌘W or Esc; the settings open: stays, to show
+        // what they change
+        if model.pinned || settings.isOpen { return }
+        // like a popover: a click elsewhere closes it. The colour panel and the settings are
+        // not elsewhere; the next key window is only known after this call
         DispatchQueue.main.async { [self] in
-            if !panel.isKeyWindow && !NSColorPanel.shared.isKeyWindow { hide() }
+            if !panel.isKeyWindow && !NSColorPanel.shared.isKeyWindow && !settings.isOpen { hide() }
         }
     }
 

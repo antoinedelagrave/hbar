@@ -20,23 +20,33 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Whether the window is the one in use (main): a pinned panel floats above normal windows,
     /// so it steps down meanwhile and the settings stay in front of it.
     var onFront: (Bool) -> Void = { _ in }
+    /// Where the panel is on screen (nil: closed): the settings open beside it, so what they
+    /// change stays in view.
+    var avoid: () -> NSRect? = { nil }
+    /// Open, key or not.
+    var isOpen: Bool { window?.isVisible == true }
 
     init(model: Model) { self.model = model }
 
     func show() {
         let window = window ?? make()
         self.window = window
-        if !window.isVisible { centre(window) }
+        if !window.isVisible { place(window) }
         (NSApp as Activating).activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 
     /// At each opening, the system's placement: centred horizontally, somewhat above the
-    /// middle (`NSWindow.center()`); left where it is if already open, since the person may
-    /// have moved it.
-    private func centre(_ window: NSWindow) {
+    /// middle (`NSWindow.center()`), then moved left of the panel if it would cover it; left
+    /// where it is if already open, since the person may have moved it.
+    private func place(_ window: NSWindow) {
         window.layoutIfNeeded() // the selected pane's height first: a fresh window is 500 x 580
         window.center()
+        guard let panel = avoid(), window.frame.intersects(panel),
+              let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        var frame = window.frame
+        frame.origin.x = max(screen.minX, panel.minX - 20 - frame.width)
+        window.setFrame(frame, display: false)
     }
 
     private func make() -> NSWindow {
