@@ -70,6 +70,10 @@ Each line: the class, where it hides, what guards it now.
   ours (TeX takes the last of two flags) needs a probe with the real binary.
 - Code that builds with Xcode only (SwiftUI macros such as `@State` need Xcode's plugin) breaks
   `brew install` on Command Line Tools Macs. Guard: `check.sh`, CI job "app (Xcode 26)".
+- A Homebrew download's quarantine reaching the built app: the cask quarantines the sources
+  before `make-app.sh` runs, and `cp` (even `-X`) puts it back on a copied source (the icon,
+  0.4.0 and 0.6.0). Guard: `check.sh` quarantines the copy's sources and fails on any
+  quarantined file in the app.
 - A repair rule that returns a wrong answer which compiles, where the model or nothing was
   right (a misspelling rule turning `\sgn` into `\sin`, escaping the `&` of a tabular in prose).
   An eval made of real typos does not see it: it measures what a rule finds, not what it breaks.

@@ -73,6 +73,9 @@ swift test -Xswiftc -warnings-as-errors
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 rsync -a --exclude=/.build --exclude=/.git ./ "$copy/"
+# Homebrew quarantines the sources before make-app.sh runs: nothing in the app may carry it
+# (cp puts a source's quarantine back on its copy, even with -X)
+find "$copy/Sources" -type f -exec xattr -w com.apple.quarantine "0083;00000000;check.sh;" {} \;
 clt=/Library/Developer/CommandLineTools
 if [ -x "$clt/usr/bin/swift" ]; then
 	DEVELOPER_DIR=$clt "$copy/make-app.sh"
@@ -81,6 +84,8 @@ else
 	"$copy/make-app.sh"
 fi
 codesign --verify --strict --deep "$copy/.build/Hbar.app"
+! xattr -r "$copy/.build/Hbar.app" 2>/dev/null | grep quarantine ||
+	{ echo "check.sh: quarantined files in the app (above): write them, do not cp them" >&2; exit 1; }
 version=$(sed -n 's/^public let version = "\(.*\)"$/\1/p' Sources/HbarCore/Version.swift)
 "$copy/.build/Hbar.app/Contents/Helpers/hbar" --version | grep -qF "$version" ||
 	{ echo "check.sh: hbar --version does not print $version" >&2; exit 1; }

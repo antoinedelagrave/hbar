@@ -35,11 +35,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "$bin/HbarApp" "$app/Contents/MacOS/Hbar"
 # Bundle.module finds the icon in Contents/Resources (and stops the app without it).
-# -X: no extended attributes, so nothing from the sources (a download's quarantine) reaches the app.
+# Built files carry no quarantine (a download's: Homebrew flags the sources before this runs).
 cp -R -X "$bin/hbar_HbarApp.bundle" "$app/Contents/Resources/"
 # Finder, Spotlight and the Dock read the app's icon from here: Assets.car (CFBundleIconName),
 # else AppIcon.icns (CFBundleIconFile). Compiled by scripts/icon.sh, which needs Xcode.
-cp -X Sources/HbarApp/AppIcon/Assets.car Sources/HbarApp/AppIcon/AppIcon.icns "$app/Contents/Resources/"
+# Written, not copied: cp (even -X) puts a source's quarantine back on the copy.
+for f in Assets.car AppIcon.icns; do cat "Sources/HbarApp/AppIcon/$f" >"$app/Contents/Resources/$f"; done
 # The command line tool rides along (Homebrew links it from here). Helpers, not MacOS: on a
 # case-insensitive volume hbar and Hbar would be the same file.
 mkdir -p "$app/Contents/Helpers"
