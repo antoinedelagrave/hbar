@@ -131,6 +131,11 @@ Each line: the class, where it hides, what guards it now.
   (equal-share chips were cut under a short line). Manual: headless probes click Buttons
   (`NSApp.postEvent` mouseDown and mouseUp at window coordinates) but do not drive
   `onTapGesture` or the accessibility tree.
+- Callbacks AppKit sends by selector to an object that is not an NSResponder (a tracking
+  area's owner): Swift exports `mouseEntered(with:)` as `mouseEnteredWith:` there, so
+  `mouseEntered:` never arrives and nothing fails; name the selector (`@objc(mouseEntered:)`).
+  The squiggle's hover never opened the box, unseen because probes called `Model.hover`
+  directly. Manual: the real pointer (a driven take or a person), not the model's entry point.
 - Docs: README to-dos the change completes, struck lines that contradict what shipped, open
   bug lines, GIF alt text against its frames, a demo GIF older than the UI it shows, private
   wording in public files, and after a removal or rename a grep of the old names over Sources

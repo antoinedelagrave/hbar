@@ -141,14 +141,16 @@ struct CodeEditor: NSViewRepresentable {
             hoverArea = area
         }
 
-        @MainActor @objc func mouseEntered(with _: NSEvent) {
+        // the selector AppKit sends the owner; a plain NSObject's mouseEntered(with:) is
+        // mouseEnteredWith: to Objective-C, which it never calls
+        @MainActor @objc(mouseEntered:) func mouseEntered(with _: NSEvent) {
             guard let tv = hoverView, let rect = tintOnScreen(in: tv) else { return }
             pointerOn = true
             relight()
             onTintHover?(rect)
         }
 
-        @MainActor @objc func mouseExited(with _: NSEvent) {
+        @MainActor @objc(mouseExited:) func mouseExited(with _: NSEvent) {
             pointerOn = false
             relight()
             onTintHover?(nil)
