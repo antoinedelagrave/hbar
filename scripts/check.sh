@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 # entries behind an Equation (render), a second overload with the same first label, URL or
 # Sequence readers, a closure default before the text, public alone on its line, members of an
 # extension of String, Substring or Data (the text is self), subscripts, bare Character or UInt8
-# parameters, an escaped quote in an entry label. Exempt:
+# parameters, an escaped quote in an entry label, borrowing/sending parameters, nested arrays,
+# Set<String>, [UInt16], ArraySlice<UInt8>, tuples, NSMutableString, NS/AttributedString. Exempt:
 # equation(inPDF:) is timed by readerScansAreLinear; mathPartner and indexFonts take system font
 # names and TeX's folder; withoutReferences runs TeX on removingReferences' output (an entry);
 # Equation's init stores.

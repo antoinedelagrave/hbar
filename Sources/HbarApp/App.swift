@@ -905,7 +905,7 @@ struct EditorView: View {
     /// read as wide. Groups split by a divider keep the default around it.
     private static let iconSpacing = 6.0
 
-    /// From the glass's edges to the boxes (his call: 12 read as a thick border).
+    /// From the glass's edges to the boxes (12 read as a thick border).
     static let inset = 8.0
 
     var body: some View {

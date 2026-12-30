@@ -36,7 +36,8 @@ jobs:
       # https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/YEAR/tlnet-final`).
       # tlmgr's default repository, mirror.ctan.org, sends each call to a mirror of its choice:
       # a dead one hung this step 14 minutes, then failed it. So each try pins one mirror (the
-      # update and the install then read the same database) and drops it after 5 minutes.
+      # update and the install then read the same database), each tlmgr call stopped after
+      # 5 minutes, then the next mirror.
       - run: |
           brew install --cask basictex
           tlmgr() { sudo perl -e 'alarm shift; exec @ARGV' 300 /Library/TeX/texbin/tlmgr "$@"; }

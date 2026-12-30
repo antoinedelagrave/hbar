@@ -3,8 +3,8 @@ import HbarCore
 import SwiftUI
 
 /// The system's semantic colours (HIG Color > System colors), which follow Dark Mode and Increase
-/// Contrast. The panel itself is glass (AppDelegate.backdrop); the cards on it are the system's
-/// text background. Only the editors' colours (EditorScheme) and the error red are custom.
+/// Contrast. The panel itself is glass (AppDelegate.backdrop); each editor card takes its colour
+/// scheme's background (EditorScheme). Only the schemes' colours and the error red are custom.
 enum Theme {
     static let card = Color(nsColor: .textBackgroundColor)
     /// The cards' edge (HIG Color, "separatorColor"): over a white window the glass is nearly
@@ -33,7 +33,8 @@ enum Theme {
     /// (3:1 is the bar for a mark that is not text) and leaves the token's own colour alone.
     static let errorLine = errorRed
     /// Behind that source while the pointer is on it or its box is open: the error red at 15%,
-    /// lighter than the 20% where every syntax colour still kept 4.5:1 (b7ef46f).
+    /// lighter than the 20% where every Winc syntax colour still kept 4.5:1 (b7ef46f); schemes
+    /// already near that bar on their own background drop below it (Xcode's comments).
     static let errorSpan = errorRed.withAlphaComponent(0.15)
     private static let errorRed = adaptive(light: 0xA51C30, dark: 0xE0707C)
 
@@ -92,7 +93,7 @@ struct EditorScheme: Hashable, Identifiable {
     static func named(_ name: String?) -> Self { all.first { $0.name == name } ?? standard }
     static let standard = all[0]
 
-    /// The default (the colours of the Mac's own code editor), then his three, then the rest by name.
+    /// The default (the colours of the Mac's own code editor), then Winc, Kaku and Everforest, then the rest by name.
     static let all = [
         // Xcode 27.3's "Default (Light)" and "Default (Dark)" (DVTUserInterfaceKit's .xccolortheme,
         // read as sRGB): keyword, declaration.type, number, comment, identifier.function, plain

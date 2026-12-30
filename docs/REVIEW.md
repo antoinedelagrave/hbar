@@ -56,8 +56,10 @@ Each line: the class, where it hides, what guards it now.
   misses of past rounds), scans behind an `Equation` (`render` reads TeX's log), a second
   overload with the same first label, URL or Sequence readers, public members of an extension
   of String, Substring or Data (the text is `self`), public subscripts, bare Character or UInt8
-  parameters, an entry label holding an escaped quote: those stay the review's, and
-  `check.sh`'s comment lists the rest.
+  parameters, an entry label holding an escaped quote, and parameter types the grep does not
+  spell (`borrowing`/`sending` text, nested arrays `[[String]]`, `Set<String>`, `[UInt16]`,
+  `ArraySlice<UInt8>`, tuples, NSMutableString, NSAttributedString, AttributedString): those
+  stay the review's, and `check.sh`'s comment lists the rest.
 - TeX outliving or escaping its limits: process group killed on stop, CPU limit, environment
   passed to TeX (`BASH_FUNC_*`, SHELLOPTS and BASHOPTS dropped: they change `/bin/sh`), shell
   escape. Guard: `timeoutStopsTeX`, `stoppedRenderEndsAtOnce`, `texLimitsItself` (also with an
@@ -107,7 +109,9 @@ Each line: the class, where it hides, what guards it now.
   them, and the mark and the sentence name a cut command (`\mathr`). Known limit, manual.
 - Span arithmetic on one prefix/suffix diff (`changedRange`: a repair's mark, its label):
   insertions next to the span, repeated characters around it, control
-  symbols (`\&`), surrogate pairs split by the diff (known, unreachable today), and the empty
+  symbols (`\&`), an escaped backslash before letters (`a\\bb` to `a\\b` reads a command
+  `\b`: known, only a model's answer makes it), surrogate pairs split by the diff (known:
+  a model's answer changing one emoji leaves half of it in the mark and the label), and the empty
   span of a repair that only deleted, reaching a consumer that needs a length (the flash showed
   nothing). Guard: `repairMarksOnlyWhatItWrote` (with `markedRange`'s deletions),
   `fixLabelNamesTheCommandItLeaves`; a new function on the diff adds those near misses.
@@ -120,6 +124,8 @@ Each line: the class, where it hides, what guards it now.
   in git); judge crispness at 1x; Esc cancels the current action before it closes; hand-drawn
   controls carry an accessibility representation; an async action runs once at a time, and
   Esc or closing the view that started it cancels it (a result landing behind a closed box);
+  a window kept open because another is open checks that the other is in use, not only
+  visible (the panel floated over other apps while the settings sat behind them);
   a view kept inside its container is checked on all four edges at the smallest sizes the
   grips allow; a layout is checked under every text it can hold, the shortest companion first
   (equal-share chips were cut under a short line). Manual: headless probes click Buttons
@@ -142,6 +148,10 @@ Each line: the class, where it hides, what guards it now.
   full sha; a short one matches nothing); wait for a run still going. The "app (Xcode 26)" job
   is the only check of the older toolchain users build with, and the cask ships from the tag.
 - The demo GIF retaken if the UI changed.
+- `scripts/icon.sh --check` (in `check.sh`, local only: CI has no Icon Composer step) compares
+  the `.icon` source with the hash recorded at the last compile; it does not read `Assets.car`
+  or `AppIcon.icns`, so after an icon edit run `scripts/icon.sh` and look at the built app's
+  icon.
 
 ## Rounds
 
