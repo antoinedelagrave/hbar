@@ -111,4 +111,3 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 ## Acknowledgements
 
 - [LaTeXiT](https://www.chachatelier.fr/latexit/) by Pierre Chatelier: the equation format Hbar reads and writes, so equations move between the two.
-```
