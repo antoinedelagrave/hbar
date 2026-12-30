@@ -316,13 +316,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidResignKey(_: Notification) {
         // pinned: stays open over the other windows (its level is .statusBar) until unpinned
         // or closed from the icon, the shortcut, ⌘W or Esc; the settings open: stays, to show
-        // what they change
+        // what they change (applicationDidResignActive closes it when another app is used)
         if model.pinned || settings.isOpen { return }
         // like a popover: a click elsewhere closes it. The colour panel and the settings are
         // not elsewhere; the next key window is only known after this call
         DispatchQueue.main.async { [self] in
             if !panel.isKeyWindow && !NSColorPanel.shared.isKeyWindow && !settings.isOpen { hide() }
         }
+    }
+
+    /// Another app is in use: the settings no longer hold the unpinned panel open (above),
+    /// or it would float over that app, deaf to clicks elsewhere.
+    func applicationDidResignActive(_: Notification) {
+        if !model.pinned && settings.isOpen && !model.leavingDock { hide() }
     }
 
     private func sourceTextView(in view: NSView) -> NSTextView? {
@@ -592,6 +598,7 @@ final class Model {
             // settings fell behind: take it back whenever that happens in the next 0.5 s. Plain
             // activate() is refused here when toggled fast; the forced one is not (Activating).
             let key = NSApp.keyWindow
+            if !showsInDock { leftDock = .now }
             applyDockPolicy()
             guard !showsInDock else { return }
             let front: @MainActor @Sendable () -> Void = {
@@ -611,6 +618,10 @@ final class Model {
     func applyDockPolicy() {
         NSApp.setActivationPolicy(showsInDock ? .regular : .accessory)
     }
+    /// When the Dock icon was last turned off: the switch deactivates Hbar for a moment
+    /// (above), which is not the person leaving for another app.
+    @ObservationIgnored var leftDock = Date.distantPast
+    var leavingDock: Bool { Date.now.timeIntervalSince(leftDock) < 0.5 }
     /// Hbar's own switch for AI repair (the Apple Intelligence pane); Apple Intelligence itself
     /// is the system's switch, for every app. Off, Hbar shows nothing of the feature.
     var usesAI = UserDefaults.standard.object(forKey: "usesAppleIntelligence") as? Bool ?? true {
