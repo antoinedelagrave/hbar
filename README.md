@@ -2,7 +2,7 @@
 
 Write LaTeX in the menu bar with a custom preamble and efficient font handling. Get a vectorized equation to drag and drop into Keynote, PowerPoint, Word, etc.
 
-<img alt="Hbar is opened from the menu bar and pinned; a Libertinus line is added to its preamble, which folds back; an integral is typed and dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard with its own preamble, switched to Libertinus with Use mine and dragged back next to the integral" src="assets/demo.gif">
+<img alt="Hbar is opened from the menu bar and pinned; a Libertinus line is added to its preamble, which folds back; an integral is typed with a slip, \farc, which the error box names and fixes; it is dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard with its own preamble, switched to Libertinus with Use mine and dragged back next to the integral" src="assets/demo.gif">
 
 ## Install
 
@@ -107,49 +107,6 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 - ~~Warnings during installation (B.G.).~~
 - ~~The default background color must be set to white. And, the default for these options is the transparent one.~~
 - ~~When closing the settings, the app must remain opened.~~
-- CI error:
-```bash
-installer: Package name is
-
-installer: Installing at base path /
-
-installer: The install was successful.
-
-🍺 basictex was successfully installed!
-
-==> Caveats
-
-==> basictex
-
-You must restart your terminal window for the installation of MacTeX CLI
-
-tools to take effect.
-
-Alternatively, Bash and Zsh users can run the command:
-
-eval "\$(/usr/libexec/path_helper)"
-
-tlmgr: package repository [https://mirrors.ibiblio.org/pub/mirrors/CTAN/systems/texlive/tlnet](https://mirrors.ibiblio.org/pub/mirrors/CTAN/systems/texlive/tlnet) (verified)
-
-tlmgr: saving backups to /usr/local/texlive/2026basic/tlpkg/backups
-
-[1/1, ??:??/??:??\] update: texlive.infra [461k\] (78218 -> 81710) ... done
-
-running mktexlsr ...
-
-done running mktexlsr.
-
-tlmgr: package log updated: /usr/local/texlive/2026basic/texmf-var/web2c/tlmgr.log
-
-tlmgr: command log updated: /usr/local/texlive/2026basic/texmf-var/web2c/tlmgr-commands.log
-
-/Library/TeX/texbin/tlmgr: TLPDB::from_file could not get texlive.tlpdb from: [https://dtw-mirror.rackgenius.com/ctan/systems/texlive/tlnet/tlpkg/texlive.tlpdb](https://dtw-mirror.rackgenius.com/ctan/systems/texlive/tlnet/tlpkg/texlive.tlpdb)
-
-Maybe the repository setting should be changed.
-
-More info: [https://tug.org/texlive/acquire.html](https://tug.org/texlive/acquire.html)
-
-Error: Process completed with exit code 1.
 
 ## Acknowledgements
 
