@@ -88,6 +88,11 @@ Each line: the class, where it hides, what guards it now.
   every focus loss, so an unguarded `didSet` acted on a click into the field (the font size
   dropped a reopened equation's size). Guard with `guard x != oldValue else { return }`.
   Manual: the app target has no tests; probe the Model headless.
+- A test that awaits while a blocking call (TeX's `waitUntilExit`) holds a cooperative-pool
+  thread: parallel tests fill the pool (one thread per core) with blocking renders, and the
+  await resumes only when one ends (main CI, 31 Dec: a poll saw TeX only after its 30 s
+  timeout). Block on a `Thread`/semaphore instead. Manual: the test alone with
+  `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --filter NAME` (a one-thread pool).
 - A Homebrew download's quarantine reaching the built app: the cask quarantines the sources
   before `make-app.sh` runs, and `cp` (even `-X`) puts it back on a copied source (the icon,
   0.4.0 and 0.6.0). Guard: `check.sh` quarantines the copy's sources and fails on any
