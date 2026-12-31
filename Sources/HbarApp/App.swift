@@ -1075,13 +1075,13 @@ struct EditorView: View {
                 }
             }
             if model.showPreamble {
-                CodeEditor(text: $model.preamble, scheme: model.editorScheme)
+                CodeEditor(text: $model.preamble, label: "Preamble", scheme: model.editorScheme)
                     .card(model.editorScheme)
                     .frame(height: preambleHeight)
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
-            CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark, tint: model.errorSpan,
+            CodeEditor(text: $model.source, label: "Source", identifier: .source, mark: model.repairMark, tint: model.errorSpan,
                        flowing: model.repairing, lit: model.boxAnchor != nil, onTintClick: { model.pinBox(at: $0) },
                        onTintHover: { model.hover(token: $0) }, onTintVisible: { model.errorVisible($0) },
                        onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() },

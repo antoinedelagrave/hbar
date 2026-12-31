@@ -15,8 +15,9 @@ final class LineNumbers: NSRulerView {
         // no clientView: NSTextView, as a ruler's client, takes a click on it for a tab stop
         super.init(scrollView: scroll, orientation: .verticalRuler)
         clipsToBounds = true // macOS 14+ lets a view draw past its bounds, over the panel
-        // VoiceOver reads the lines from the text itself; an empty ruler would be one more stop
-        setAccessibilityElement(false)
+        // an element, labelled: hidden (setAccessibilityElement(false)), the scroll view dropped
+        // the text view from its accessibility children too (CodeEditor lists only the text)
+        setAccessibilityLabel("Line numbers")
         fit()
     }
     required init(coder: NSCoder) { fatalError("not used") }
