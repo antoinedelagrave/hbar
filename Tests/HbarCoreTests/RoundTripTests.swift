@@ -306,20 +306,33 @@ let errorSpots: [ErrorSpot] = [
 
 /// An edit makes the running render pointless: stop() kills TeX at once (here a loop that only
 /// the 30 s timeout would end), and a render stopped before it starts never runs TeX.
-@Test func stoppedRenderEndsAtOnce() async throws {
+/// Render and wait both stay off Swift's cooperative pool, which parallel tests fill with blocking
+/// renders: a starved await resumed only after TeX's 30 s timeout, so it never saw TeX running.
+@Test func stoppedRenderEndsAtOnce() throws {
     let options = { var o = CompileOptions(); o.timeout = 30; return o }()
     let stop = RenderStop()
+    let outcome = Outcome()
     let start = ContinuousClock.now
-    let running = Task.detached { try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options, stop: stop) }
+    Thread.detachNewThread {
+        do { _ = try render(Equation(source: "\\loop\\iftrue\\repeat"), options: options, stop: stop) } catch { outcome.error = error }
+        outcome.done.signal()
+    }
     // TeX started: a stop before that would prove nothing about the kill
-    while !stop.isRunning, ContinuousClock.now - start < .seconds(10) { try await Task.sleep(for: .milliseconds(20)) }
+    while !stop.isRunning, ContinuousClock.now - start < .seconds(10) { Thread.sleep(forTimeInterval: 0.02) }
     try #require(stop.isRunning)
-    try await Task.sleep(for: .milliseconds(300))
+    Thread.sleep(forTimeInterval: 0.3)
     let stopped = ContinuousClock.now
     stop.stop()
-    await #expect(throws: CancellationError.self) { try await running.value }
+    try #require(outcome.done.wait(timeout: .now() + 10) == .success)
     #expect(ContinuousClock.now - stopped < .seconds(3))
+    #expect(outcome.error is CancellationError)
     #expect(throws: CancellationError.self) { try render(Equation(source: "x"), stop: stop) }
+}
+
+/// The render thread's result: `error` is written before `done` is signalled and read after it.
+private final class Outcome: @unchecked Sendable {
+    let done = DispatchSemaphore(value: 0)
+    var error: (any Error)?
 }
 
 /// A job folder holding `eq.tex` for `source`, under the real temporary path (the sandbox
