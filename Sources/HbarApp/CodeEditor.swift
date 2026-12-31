@@ -80,7 +80,9 @@ struct CodeEditor: NSViewRepresentable {
         let tv = scroll.documentView as! NSTextView
         (context.coordinator.text, context.coordinator.onTintClick, context.coordinator.onEdit) = ($text, onTintClick, onEdit)
         (context.coordinator.onTintHover, context.coordinator.onTintVisible, context.coordinator.onScroll) = (onTintHover, onTintVisible, onScroll)
-        replaceText(in: tv)
+        // an undo waiting a turn to reach the model (editPending): the view holds the newer text,
+        // and replacing it with the model's would revert the undo
+        if !context.coordinator.editPending { replaceText(in: tv) }
         if scheme != context.coordinator.scheme, let storage = tv.textStorage {
             context.coordinator.scheme = scheme
             tv.insertionPointColor = scheme.text
@@ -241,7 +243,7 @@ struct CodeEditor: NSViewRepresentable {
             edited(tv)
         }
 
-        private var editPending = false
+        private(set) var editPending = false
 
         /// Edits of the text storage. An undo or redo changes the text without textDidChange
         /// (TextKit 2), so the model kept the undone text: the edit is finished a turn later,
