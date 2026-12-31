@@ -40,7 +40,7 @@ struct ValueStepper: View {
             button("Increase \(label)", "plus", by: 1)
         }
         .padding(.vertical, 1)
-        .cardBackground(radius: 5) // as the chips (Chip); 26 pt tall, as the mode chips' group
+        .cardBackground(radius: 5) // as the chips (Chip); 26 pt tall, a settings row's height
     }
 
     private static func format(_ v: Double) -> String { v.formatted(.number) }

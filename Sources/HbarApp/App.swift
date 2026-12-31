@@ -588,7 +588,7 @@ final class Model {
     /// Opens the settings window (the app delegate's).
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
-    /// (preamble, background, box heights) is not a setting.
+    /// (preamble, background, format, box heights) is not a setting.
     var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard && fontSize == Model.defaultFontSize }
 
     func resetSettings() {
@@ -1087,6 +1087,7 @@ struct EditorView: View {
                         HStack(spacing: 3) {
                             Text(model.format.rawValue)
                             Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
+                                .accessibilityHidden(true) // shown, not read: else VoiceOver stopped twice on the menu
                         }
                     }
                     .menuStyle(.button)

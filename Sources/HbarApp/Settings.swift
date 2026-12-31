@@ -449,7 +449,7 @@ struct SettingsView: View {
         guard let window = NSApp.keyWindow else { return }
         let alert = NSAlert()
         alert.messageText = "Reset all settings?"
-        alert.informativeText = "Startup, the Dock, the shortcut, compilation, fonts and AI go back to their defaults. Your preamble and background stay."
+        alert.informativeText = "Startup, the Dock, the shortcut, compilation, fonts and AI go back to their defaults. Your preamble, background and format stay."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [model] response in
@@ -543,7 +543,7 @@ struct SettingsView: View {
             ("Dock", "Off: Hbar lives in the menu bar only. The shortcut and Spotlight still open it."),
             ("Shortcut", "Shows and hides Hbar from any app. Needs ⌘, ⌃ or ⌥."),
             ("Updates", "Checks GitHub when you click. Updates go through Homebrew."),
-            ("Reset All", "Every setting back to its default. Your preamble and background stay."),
+            ("Reset All", "Every setting back to its default. Your preamble, background and format stay."),
         ]
         case .compilation: [
             ("Engine", "pdflatex: fastest, no fonts by name.\nlualatex, xelatex: any installed font."),
