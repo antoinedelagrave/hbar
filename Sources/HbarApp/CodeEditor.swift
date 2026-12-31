@@ -57,6 +57,10 @@ struct CodeEditor: NSViewRepresentable {
         context.coordinator.scheme = scheme
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
+        // line numbers (both editors): the scroll view's ruler, beside the text
+        scroll.verticalRulerView = LineNumbers(scroll: scroll, textView: tv)
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
         context.coordinator.watchClicks(on: tv)
         context.coordinator.watchScrolls(of: scroll)
         context.coordinator.watchEdits(of: tv)
@@ -254,6 +258,11 @@ struct CodeEditor: NSViewRepresentable {
 
         @MainActor private func edited(_ tv: NSTextView) {
             editPending = false
+            // a line added or removed
+            if let numbers = tv.enclosingScrollView?.verticalRulerView as? LineNumbers {
+                numbers.fit()
+                numbers.needsDisplay = true
+            }
             // typing over a flash ends it: its range no longer names the same text
             if let fade {
                 fade.cancel()
