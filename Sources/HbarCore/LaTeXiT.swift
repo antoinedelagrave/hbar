@@ -26,7 +26,7 @@ public enum LaTeXiT {
     /// at a time until a tag decodes: PDFKit's text extraction does not return the 1e-6-scaled
     /// tag. The PDF is untrusted (pasted, dropped): bytes are searched before any String is
     /// made, and inflating stops at `streamLimit` per stream and `totalLimit` overall. A PNG
-    /// from `png(fromPDF:)` reads here too: its tag sits uncompressed in the raw bytes.
+    /// from `png(fromPDF:of:)` reads here too: its tag sits uncompressed in the raw bytes.
     public static func equation(inPDF pdf: Data, streamLimit: Int = 16 << 20, totalLimit: Int = 128 << 20) -> Equation? {
         if let eq = firstTag(in: pdf) { return eq }
         var left = totalLimit

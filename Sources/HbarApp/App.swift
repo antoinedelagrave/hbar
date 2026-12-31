@@ -438,6 +438,8 @@ final class Model {
         didSet { UserDefaults.standard.set(format.rawValue, forKey: "exportFormat") }
     }
     var pdf: Data?
+    /// The equation `pdf` was rendered from: the PNG's tag is written from it.
+    @ObservationIgnored private var pdfEquation: Equation?
     var error: String?
     /// Where TeX stopped in the source that failed, for the editor to tint.
     var errorSpan: EditorSpan?
@@ -728,7 +730,7 @@ final class Model {
         aiReady = job.ai && Repair.unavailableReason == nil
         switch result {
         case .success(let (data, unresolved)):
-            pdf = data; error = nil; errorSpan = nil; quickFix = nil
+            pdf = data; pdfEquation = job.equation; error = nil; errorSpan = nil; quickFix = nil
             // nothing left for the error box to say, unless a repair waits for Accept or Revert
             if repair == nil { closeBox() }
             // removing them is a rule, and rules come with the AI feature only
@@ -865,8 +867,8 @@ final class Model {
 
     /// The rendered equation in the chosen format.
     private var exported: Data? {
-        guard let pdf else { return nil }
-        return format == .pdf ? pdf : png(fromPDF: pdf)
+        guard let pdf, let pdfEquation else { return nil }
+        return format == .pdf ? pdf : png(fromPDF: pdf, of: pdfEquation)
     }
 
     /// Reopen an equation from a PDF (pasted from Keynote, dropped from Finder) or a dropped PNG
