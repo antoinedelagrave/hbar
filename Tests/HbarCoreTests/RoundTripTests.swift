@@ -564,6 +564,37 @@ private func pngChunks(_ png: Data) throws -> [(type: String, data: Data)] {
                  "\\pdfextension trailer{/Planted (" + other.replacingOccurrences(of: "</latexit>", with: "</latex/Prev 0it>") + ")}"] {
         refused(line, lua)
     }
+    // a fake page (pdfobj) numbered as the stamp's tag object (TeX's /Size + 1): the stamp took
+    // its dict for the page and its number for the tag's, so the page was written after the tag
+    // and passed for it. The number comes from TeX's own count for this preamble
+    let fake = { (n: Int) in
+        Equation.defaultPreamble + "\n\\immediate\\pdfobj{<< /ProcSet [/PDF] >>}\\edef\\resobj{\\the\\pdflastobj}\n"
+            + "\\immediate\\pdfobj{(x) \(n) 0 obj << /Type /Page /MediaBox [0 0 10 10] /Resources \\resobj\\space 0 R /Contents 1 0 R /Planted (" + other + ") >>}\n"
+    }
+    let probe = Equation(source: "x+y", preamble: fake(900))
+    let (before, after) = probe.wrapping()
+    let (raw, _) = try compile(before + probe.source + after, options: CompileOptions())
+    let text = String(decoding: raw, as: Unicode.ASCII.self)
+    let lastTrailer = try #require(text.range(of: "trailer", options: .backwards))
+    let size = try #require(text[lastTrailer.lowerBound...].firstMatch(of: /\/Size\s+(\d+)/).flatMap { Int($0.output.1) })
+    do {
+        let pdf = try render(Equation(source: "x+y", preamble: fake(size + 1)))
+        #expect(LaTeXiT.equation(inPDF: pdf)?.source == "x+y", "a page numbered as the stamp's tag object")
+    } catch let e as TeXError {
+        #expect(e.summary.contains("no page"), "\(e.summary)")
+    }
+}
+
+/// The reader tries each tag from the end: a stray closer or a broken tag after a valid one,
+/// and a stray opener just before it, leave the valid one readable.
+@Test func readerSkipsBrokenTagsAroundAValidOne() throws {
+    let tag = Data(try LaTeXiT.tag(for: Equation(source: "x+y")).utf8)
+    let opener = Data("<latexit sha1_base64=\"".utf8), closer = Data("</latexit>".utf8)
+    for (name, data) in [("stray closer after", tag + closer),
+                         ("broken tag after", tag + opener + Data("x\">y".utf8) + closer),
+                         ("stray opener before", opener + tag)] {
+        #expect(LaTeXiT.equation(inPDF: Data("%PDF-1.4\n".utf8) + data)?.source == "x+y", "\(name)")
+    }
 }
 
 /// stamp's scans stay linear on what a preamble writes into the PDF: a run of digits before

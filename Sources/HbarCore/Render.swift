@@ -549,6 +549,9 @@ func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) thro
         throw fail("no /Size")
     }
     let (pre, post, font, resources) = (size, size + 1, size + 2, size + 3)
+    // TeX numbers its objects below /Size: a page past it is a preamble's (pdfobj), and one
+    // numbered `post` was written after the tag, passing for it
+    guard pageNum < size else { throw fail("no page") }
 
     guard let resRef = page.firstMatch(of: /\/Resources\s+(\d+) 0 R/),
           var res = object(String(resRef.output.1))?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -614,7 +617,7 @@ func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) thro
     // (page dict, resources, trailer), where a preamble writes (\pdfpageattr, \pdftrailer, also
     // split by the edits above: `</latex/Size 1it>`); checked on the bytes written, after every
     // edit. No real preamble writes a tag there.
-    if out[afterTag...].range(of: Data("</latexit>".utf8)) != nil { throw fail("a LaTeXiT tag in the page's dictionaries") }
+    if out[afterTag...].range(of: Data("</latexit>".utf8)) != nil { throw fail("a LaTeXiT tag after its own, in the page or trailer") }
     return out
 }
 
