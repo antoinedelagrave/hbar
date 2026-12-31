@@ -66,12 +66,12 @@ import Testing
                                                 source: (String(repeating: "\\ab", count: $0.count / 3) + $0).filter { !$0.isNewline }) }),
         ("reader", { _ = LaTeXiT.equation(inPDF: Data(("%PDF-1.4\n" + $0).utf8)) }),
         ("stamp", { _ = try? stamp(Data(minimalPDF($0).utf8), scale: 1, tag: "t") }),
-        ("png", { _ = png(fromPDF: Data(pagedPDF($0).utf8)) }),
+        ("png", { _ = png(fromPDF: Data(pagedPDF($0).utf8), of: Equation(source: "x")) }),
     ]
     // the wrapper passes stamp's checks, so the scans behind them run
     #expect((try? stamp(Data(minimalPDF("x").utf8), scale: 1, tag: "t")) != nil)
-    // and png's: CGPDF finds the page, so the drawing and the tag scan run
-    #expect(png(fromPDF: Data(pagedPDF("x").utf8)) != nil)
+    // and png's: CGPDF finds the page, so the drawing runs
+    #expect(png(fromPDF: Data(pagedPDF("x").utf8), of: Equation(source: "x")) != nil)
     // runs of one piece, then " x" (something that does not match)
     let pieces = [" ", "\t", "\n", "1", "a", "x\u{301}", "\u{301}", "[", "{", "(", "\\", "~", "%", "$", "_", "^", "&", "`",
                   "\\begin{", "\\begin{equation} x ", "\\end{equation}", "\\begin{aligned}", "\\text{", "\\\\",

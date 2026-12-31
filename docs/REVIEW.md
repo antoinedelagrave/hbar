@@ -10,7 +10,8 @@ How a change to Hbar is checked before it lands. Three rules hold it together:
 2. `scripts/check.sh` passes first. It builds and tests with warnings as errors (the tests run
    TeX), builds the app with the Command Line Tools as the Homebrew cask does, and checks the
    signature and version. CI runs the build, the tests and the app build on GitHub; the checks
-   written in `check.sh` itself (scan entries, the CPU-limit report) run only locally.
+   written in `check.sh` itself (scan entries, the icon hash, the CPU-limit report, quarantine,
+   the version match) run only locally.
 3. Every accepted review finding leaves something behind: a regression test that fails on the
    old code, or a line under "Recurring classes". A class found a second time gets a check (a
    test or a line in `check.sh`), not a second line.
@@ -45,9 +46,10 @@ Each line: the class, where it hides, what guards it now.
   pure entry point that reads untrusted text against every hostile shape: over 2 s at 2,000
   characters or 5 s at 8,000 fails, and a call over 20 ms at 8,000 is timed at 32,000 (x10
   fails; a first ratio of x10 or more is timed again on the fastest of three runs, as one run
-  took a busy machine's pause for a quadratic cost). Most linear calls stay under 20 ms, so a fast super-linear scan is held only by the
-  absolute bounds. An entry whose scans sit behind a structural check wraps its input so it
-  passes (the align frame, a minimal PDF): a bare run never reaches them. A new scan of
+  took a busy machine's pause for a quadratic cost). Most linear calls stay under 20 ms, so a
+  fast super-linear scan is held only by the absolute bounds. An entry whose scans sit behind
+  a structural check wraps its input so it passes (the align frame, a minimal PDF): a bare
+  run never reaches them. A new scan of
   untrusted text adds its entry point there, a new shape a line in its lists; a fix is checked
   by that test, not only by a probe of the one input that found it. Each new branch of a scanner
   (a `\verb` skip, a comment skip) gets a piece that reaches it: a test whose inputs never enter
@@ -90,7 +92,7 @@ Each line: the class, where it hides, what guards it now.
   Manual: the app target has no tests; probe the Model headless.
 - A test that awaits while a blocking call (TeX's `waitUntilExit`) holds a cooperative-pool
   thread: parallel tests fill the pool (one thread per core) with blocking renders, and the
-  await resumes only when one ends (main CI, 31 Dec: a poll saw TeX only after its 30 s
+  await resumes only when one ends (0.6.1's main CI: a poll saw TeX only after its 30 s
   timeout). Block on a `Thread`/semaphore instead. Manual: the test alone with
   `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --filter NAME` (a one-thread pool).
 - A Homebrew download's quarantine reaching the built app: the cask quarantines the sources
@@ -202,7 +204,8 @@ release, all of them, and every line under "Not seen on screen" in the project's
   first; a squash or rebase merge leaves the branch's commit off `main`), and only once its CI
   run is green: `gh run list --commit $(git rev-parse HEAD)` (the
   full sha; a short one matches nothing); wait for a run still going. The "app (Xcode 26)" job
-  is the only check of the older toolchain users build with, and the cask ships from the tag.
+  (Xcode 26.6) is the only check of an older toolchain than ours, and the cask ships from the
+  tag. Nothing builds Xcode 26.0-26.3, the newest a macOS 15 user can have: README says so.
 - The demo GIF retaken if the UI changed.
 - `scripts/icon.sh --check` (in `check.sh`, local only: CI has no Icon Composer step) compares
   the `.icon` source with the hash recorded at the last compile; it does not read `Assets.car`

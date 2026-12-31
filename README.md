@@ -10,7 +10,7 @@ Write LaTeX in the menu bar with a custom preamble and efficient font handling. 
 
 - macOS 15.6 or later.
 - A TeX distribution ([MacTeX](https://tug.org/mactex/)).
-- Xcode 26 or later, or the Command Line Tools for Xcode 26 or later (`xcode-select --install`; an older version updates in Software Update): Hbar is compiled on your Mac.
+- Xcode 26 or later, or the Command Line Tools for Xcode 26 or later (`xcode-select --install`; an older version updates in Software Update): Hbar is compiled on your Mac. The oldest version tested is 26.6, which needs macOS 26.2; on macOS 15 (Xcode 26.3 at most) the build is untested.
 
 > A TeX distribution can easily be installed through Homebrew using the command: `brew install --cask mactex-no-gui`.
 
@@ -36,7 +36,7 @@ open .build/Hbar.app
 ### Menu bar app
 - Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight. Close it with ⌘W or Esc (Esc first stops a repair, then closes the error box).
 - Type LaTeX expressions and watch the preview follow in display, inline, text or align mode on a transparent, white or coloured background.
-- Drag the equation into your slides, or copy and paste it, as a PDF or, for apps that take no PDF, a PNG.
+- Drag the equation into your slides, or copy and paste it, as a PDF or, for apps that take no PDF, a PNG (the Format menu above the preview).
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote (a PDF one), or drop a PDF (or a PNG from Hbar) on the window. LaTeXiT's equations are compatible.
 - Customize your own preamble, and TeX compilation tool between pdflatex, lualatex or xelatex.
 - Select fonts by name in the settings (⌘,), for both text and math, and the equations' size.
@@ -48,12 +48,12 @@ open .build/Hbar.app
 
 ## How it works
 
-`HbarCore` wraps the source in your preamble and the `preview` package, which crops the page to the ink, and runs the engine under `sandbox-exec`. It then appends an incremental update to TeX's PDF: the page scaled to the chosen size, and the source as invisible text in LaTeXiT's format. TeX's own bytes are never rewritten, because a Quartz redraw corrupted embedded fonts. Reading scans a PDF for that text, within fixed limits, since pasted PDFs are untrusted. The app and the `hbar` command are thin layers over this library.
+`HbarCore` wraps the source in your preamble and the `preview` package, which crops the page to the ink, and runs the engine under `sandbox-exec`. It then appends an incremental update to TeX's PDF: the page scaled to the chosen size, and the source as invisible text in LaTeXiT's format. TeX's own bytes are never rewritten, because a Quartz redraw corrupted embedded fonts. A PNG is drawn from that PDF at 2 pixels per point (8192 at most on its longest side), with the same source in a text chunk. Reading scans a PDF or PNG for that text, within fixed limits, since pasted files are untrusted. The app and the `hbar` command are thin layers over this library.
 
 ## Development
 ```bash
-swift test  # round trips under every engine, the sandbox, hostile PDFs
 swift build --build-tests -Xswiftc -warnings-as-errors
+swift test -Xswiftc -warnings-as-errors  # round trips under every engine, the sandbox, hostile PDFs
 ```
 The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmgr install preview lualatex-math`, as CI does) and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
 

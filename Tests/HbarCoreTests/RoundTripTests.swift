@@ -3,6 +3,7 @@ import Foundation
 @testable import HbarCore
 import ImageIO
 import Testing
+import zlib
 
 let fixture = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -428,12 +429,15 @@ private func texJob(_ source: String, timeout: Double,
     #expect(throws: TeXError.self) { try render(Equation(source: "x", background: RGB(red: .nan, green: 0, blue: 0))) }
 }
 
-/// The PNG reopens like the PDF, at 2 pixels per point, on the PDF's background.
+/// The PNG reopens like the PDF, at 2 pixels per point, on the PDF's background, filled to its
+/// edges. Its one text chunk is the render's own tag (not read back from the PDF, where a
+/// preamble can plant others), under our keyword: ImageIO does not report text chunks after the
+/// image data, so the chunks are walked here.
 @Test func pngRoundTrips() throws {
-    func corner(_ background: RGB?) throws -> (pixel: [UInt8], props: [CFString: Any]) {
+    func export(_ background: RGB?) throws -> (corners: [[UInt8]], props: [CFString: Any]) {
         let eq = Equation(source: "\\int_0^1 x^2\\,dx", fontSize: 24, background: background)
         let pdf = try render(eq)
-        let data = try #require(png(fromPDF: pdf))
+        let data = try #require(png(fromPDF: pdf, of: eq))
         let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         let box = try #require(CGPDFDocument(CGDataProvider(data: pdf as CFData)!)?.page(at: 1)).getBoxRect(.mediaBox)
@@ -441,18 +445,52 @@ private func texJob(_ source: String, timeout: Double,
         var eqBack = try #require(LaTeXiT.equation(inPDF: data))
         eqBack.background = background // not restored on reopen (a known limit), as from the PDF
         #expect(eqBack == eq)
-        let ctx = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)) // bottom-left pixel
-        let pixel = Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: 4))
-        return (pixel, CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:])
+        let chunks = try pngChunks(data)
+        #expect(chunks.first?.type == "IHDR" && chunks.last?.type == "IEND" && chunks.filter { $0.type == "IEND" }.count == 1)
+        let texts = chunks.filter { ["tEXt", "iTXt", "zTXt"].contains($0.type) }
+        // keyword, NUL, not compressed, method 0, no language, no translated keyword, the tag
+        #expect(texts.map(\.type) == ["iTXt"])
+        #expect(texts.first?.data == Data("hbar".utf8) + [0, 0, 0, 0, 0] + Data(try LaTeXiT.tag(for: eq).utf8))
+        // bottom-left and top-right pixels
+        let corners = try [(0, 0), (image.width - 1, image.height - 1)].map { x, y in
+            let ctx = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(image, in: CGRect(x: -x, y: -y, width: image.width, height: image.height))
+            return Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: 4))
+        }
+        return (corners, CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:])
     }
-    let clear = try corner(nil)
-    #expect(clear.pixel == [0, 0, 0, 0])
-    // not in Description: Keynote shows that as the image's alt text
-    #expect((clear.props[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGDescription] == nil)
-    let orange = try corner(RGB(red: 1, green: 0.5, blue: 0)).pixel
-    #expect(orange[0] == 255 && abs(Int(orange[1]) - 128) <= 2 && orange[2] == 0 && orange[3] == 255)
+    let clear = try export(nil)
+    #expect(clear.corners == [[0, 0, 0, 0], [0, 0, 0, 0]])
+    // the DPI places the image at the equation's size in points
+    #expect(abs((clear.props[kCGImagePropertyDPIWidth] as? Double ?? 0) - 144) < 0.1)
+    for orange in try export(RGB(red: 1, green: 0.5, blue: 0)).corners {
+        #expect(orange[0] == 255 && abs(Int(orange[1]) - 128) <= 2 && orange[2] == 0 && orange[3] == 255)
+    }
+    // the longest side stops at 8192 px
+    let wide = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        + "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 16383 10] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n"
+    let capped = try #require(png(fromPDF: Data(wide.utf8), of: Equation(source: "x")))
+    #expect(CGImageSourceCreateImageAtIndex(try #require(CGImageSourceCreateWithData(capped as CFData, nil)), 0, nil)?.width == 8192)
+}
+
+/// A PNG's chunks as (type, data), each one's CRC checked.
+private func pngChunks(_ png: Data) throws -> [(type: String, data: Data)] {
+    try #require(png.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+    func number(_ bytes: Data) -> UInt32 { bytes.reduce(UInt32(0)) { $0 << 8 | UInt32($1) } }
+    var chunks: [(type: String, data: Data)] = []
+    var i = png.startIndex + 8
+    while i < png.endIndex {
+        try #require(png.endIndex - i >= 12)
+        let length = Int(number(png[i..<(i + 4)]))
+        try #require(png.endIndex - i - 12 >= length)
+        let body = png[(i + 4)..<(i + 8 + length)] // type and data, what the CRC covers
+        let crc = body.withUnsafeBytes { UInt32(crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count))) }
+        #expect(crc == number(png[(i + 8 + length)..<(i + 12 + length)]))
+        chunks.append((String(decoding: body.prefix(4), as: UTF8.self), Data(body.dropFirst(4))))
+        i += 12 + length
+    }
+    return chunks
 }
 
 /// A preamble writes into the PDF that stamp parses (\pdfobj, uncompressed for stamp): a fake
