@@ -78,6 +78,7 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 
 ### Backend (functionality-based ideas)
 
+- Review and update CI. (Need for Libertinus? Making sure CI stays efficient.)
 - SVG export (TeX Live's `dvisvgm --pdf` needs mutool, or Ghostscript older than 10.01).
 - Performance study (CPU usage, processes leaks, etc.).
 - Clear button + history.
