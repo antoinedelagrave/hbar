@@ -1075,13 +1075,13 @@ struct EditorView: View {
                 }
             }
             if model.showPreamble {
-                CodeEditor(text: $model.preamble, scheme: model.editorScheme)
+                CodeEditor(text: $model.preamble, label: "Preamble", scheme: model.editorScheme)
                     .card(model.editorScheme)
                     .frame(height: preambleHeight)
                     .overlay(alignment: .bottom) { ResizeGrip(height: $preambleHeight) }
                     .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)))
             }
-            CodeEditor(text: $model.source, identifier: .source, mark: model.repairMark, tint: model.errorSpan,
+            CodeEditor(text: $model.source, label: "Source", identifier: .source, mark: model.repairMark, tint: model.errorSpan,
                        flowing: model.repairing, lit: model.boxAnchor != nil, onTintClick: { model.pinBox(at: $0) },
                        onTintHover: { model.hover(token: $0) }, onTintVisible: { model.errorVisible($0) },
                        onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() },
@@ -1202,8 +1202,10 @@ struct EditorView: View {
         // screen only: the copied and dragged equation keep their colours. A coloured page shows as is.
         let lightInk = scheme == .dark && !model.backgroundIsColour
         let image = model.pdf.flatMap { NSImage(data: $0) }
-        // a failed source keeps the preview empty: the error is in the editor
-        let showsHint = image == nil && model.error == nil
+        // leaves with the editor's hint, at the keystroke (a source of spaces too): waiting for the
+        // equation, it faded out over it, both centred. A failed source keeps the preview empty:
+        // the error is in the editor
+        let showsHint = image == nil && model.source.isEmpty
         return ZStack {
             Color.clear.cardBackground(radius: 6)
             if let image {

@@ -280,7 +280,7 @@ struct SettingsView: View {
         field("Dock", symbol: "dock.rectangle") {
             Checkbox(title: "Show in Dock", isOn: model.showsInDock) { model.showsInDock.toggle() }
         } status: { EmptyView() }
-        // a pop-up: a flat list of exclusive choices, space-efficient, growing (pop-up-buttons.md:11, :14)
+        // a pop-up: a flat list of exclusive choices, space-efficient, growing (pop-up-buttons.md:11, :17)
         field("Editor", symbol: "paintpalette") {
             Picker("Editor colours", selection: $model.editorScheme) {
                 ForEach(EditorScheme.all) { Text($0.name).tag($0) }
@@ -423,7 +423,7 @@ struct SettingsView: View {
         switch availability {
         case .ready: return model.usesAI ? ("Ready", Repair.modelName.map { "\($0), on this Mac." } ?? "Apple's on-device model, on this Mac.")
             : ("Off in Hbar", "Other apps keep Apple Intelligence.")
-        case .needsNewerMacOS: return ("Needs macOS 26", "Apple Intelligence came with macOS 26.")
+        case .needsNewerMacOS: return ("Needs macOS 26", "Hbar's repair uses Foundation Models, new in macOS 26.")
         case .notEligible: return ("Not on this Mac", "Apple Intelligence needs a supported Mac.")
         case .turnedOff: return ("Turned off", hint ?? "Turn it on in System Settings.")
         case .notReady: return ("Not ready", hint ?? "The model may still be downloading.")

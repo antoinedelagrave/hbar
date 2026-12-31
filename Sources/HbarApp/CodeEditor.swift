@@ -6,6 +6,8 @@ import SwiftUI
 /// macOS 14, and it turns on smart quotes and dashes, which corrupt LaTeX (`` and --).
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
+    /// What VoiceOver calls the editor (else an unnamed "text entry area").
+    var label: String
     /// Names the text view, so the panel can find the source editor whatever is above it.
     var identifier: NSUserInterfaceItemIdentifier?
     /// A span to flash once (a repair's writing); a new mark flashes again.
@@ -42,6 +44,7 @@ struct CodeEditor: NSViewRepresentable {
         scroll.hasVerticalScroller = false
         let tv = scroll.documentView as! NSTextView
         tv.identifier = identifier
+        tv.setAccessibilityLabel(label)
         tv.isRichText = false
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
@@ -61,6 +64,9 @@ struct CodeEditor: NSViewRepresentable {
         scroll.verticalRulerView = LineNumbers(scroll: scroll, textView: tv)
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
+        // VoiceOver: the text only, the ruler an empty stop otherwise (the ruler stays an element:
+        // hidden, it took the text view out of the scroll view's children with it)
+        scroll.setAccessibilityChildren([tv])
         context.coordinator.watchClicks(on: tv)
         context.coordinator.watchScrolls(of: scroll)
         context.coordinator.watchEdits(of: tv)
@@ -74,7 +80,9 @@ struct CodeEditor: NSViewRepresentable {
         let tv = scroll.documentView as! NSTextView
         (context.coordinator.text, context.coordinator.onTintClick, context.coordinator.onEdit) = ($text, onTintClick, onEdit)
         (context.coordinator.onTintHover, context.coordinator.onTintVisible, context.coordinator.onScroll) = (onTintHover, onTintVisible, onScroll)
-        replaceText(in: tv)
+        // an undo waiting a turn to reach the model (editPending): the view holds the newer text,
+        // and replacing it with the model's would revert the undo
+        if !context.coordinator.editPending { replaceText(in: tv) }
         if scheme != context.coordinator.scheme, let storage = tv.textStorage {
             context.coordinator.scheme = scheme
             tv.insertionPointColor = scheme.text
@@ -235,7 +243,7 @@ struct CodeEditor: NSViewRepresentable {
             edited(tv)
         }
 
-        private var editPending = false
+        private(set) var editPending = false
 
         /// Edits of the text storage. An undo or redo changes the text without textDidChange
         /// (TextKit 2), so the model kept the undone text: the edit is finished a turn later,
