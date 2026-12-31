@@ -274,7 +274,7 @@ struct ErrorBox: View {
 
     @ViewBuilder private var below: some View {
         if let repair = model.repair {
-            // AI named only when it is (generative-ai.md:10)
+            // AI named only when it is (generative-ai.md:16)
             Text((repair.byModel ? "Repaired by Apple Intelligence" : "Repaired")
                  + (repair.proposals.count > 1 ? " (\(repair.shown + 1) of \(repair.proposals.count))" : ""))
                 .font(Theme.note)
