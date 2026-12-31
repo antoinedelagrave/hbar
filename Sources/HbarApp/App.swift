@@ -122,7 +122,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         item.button?.image = menuBarIcon()
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        item.button?.action = #selector(iconClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        // VoiceOver has no Show Menu on the button, whose menu is set only during a click
+        item.button?.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Show Menu") { [weak self] in
+                MainActor.assumeIsolated { self?.showIconMenu() }
+                return true
+            },
+        ])
         model.onHotKey = { [weak self] in self?.toggle() }
         model.onOpenSettings = { [weak self] in self?.showSettings() }
         model.registerHotKey()
@@ -159,6 +167,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if panel.isVisible { hide() } else { show() }
     }
 
+    /// A click opens the panel; a secondary click or Control-click the app's commands (HIG
+    /// pointing-devices.md:63), which the App menu holds too but shows only with a Dock icon.
+    @objc private func iconClicked() {
+        // currentEvent stays the app's last event: an accessibility press after a right-click
+        // in an editor would read it, so only an event in the icon's own window counts
+        let event = NSApp.currentEvent.flatMap { $0.window === item.button?.window ? $0 : nil }
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return toggle() }
+        showIconMenu()
+    }
+
+    private func showIconMenu() {
+        // performClick tracks the menu and returns; should it send the action instead, this
+        // stops the recursion
+        guard item.menu == nil else { return }
+        item.menu = iconMenu // the system pops it under the icon, highlighted
+        item.button?.performClick(nil)
+        item.menu = nil // else every click opens it
+    }
+
+    /// No key equivalents shown (HIG context-menus.md:19); about three groups (:20).
+    private lazy var iconMenu: NSMenu = {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "About Hbar", action: #selector(showAbout), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Hbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return menu
+    }()
+
     private func show() {
         // every opening unfolds from the top row (chosen over motion.md:16)
         place(unfoldFrom: Self.foldedHeight)
@@ -173,9 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSColorPanel.shared.orderOut(nil)
     }
 
-    /// ⌘, the App menu and the gear. The panel stays open while the settings are, whichever
-    /// window has the keys, so a change shows in it at once (the editors' colours); the
-    /// settings open beside it (SettingsWindow.avoid).
+    /// ⌘, the App menu, the icon's menu and the gear. The panel stays open while the settings
+    /// are, whichever window has the keys, so a change shows in it at once (the editors'
+    /// colours); the settings open beside it (SettingsWindow.avoid).
     @objc func showSettings() {
         settings.show()
     }
@@ -1023,9 +1062,6 @@ struct EditorView: View {
                     .help(model.pinned ? "Pinned: stays open over other windows" : "Keep open over other windows")
                     Button("Settings", systemImage: "gearshape") { model.onOpenSettings() }
                         .help("Settings (⌘,)")
-                    // the App menu is not shown while the panel has the keys (Hbar stays inactive)
-                    Button("Quit Hbar", systemImage: "power") { NSApp.terminate(nil) }
-                        .help("Quit Hbar (⌘Q)")
                 }
             }
             .labelStyle(.iconOnly)

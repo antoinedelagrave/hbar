@@ -54,7 +54,7 @@ struct IssueIndicator: View {
 final class AnchorView: NSView {
     override var isFlipped: Bool { true }
     // it only measures: clicks go to what is drawn under or over it (one laid over the whole
-    // panel took every click, the Quit button's too)
+    // panel took every click, the buttons' too)
     override func hitTest(_: NSPoint) -> NSView? { nil }
     var screenFrame: NSRect? { window.map { $0.convertToScreen(convert(bounds, to: nil)) } }
     func local(_ screen: NSRect) -> CGRect? { window.map { convert($0.convertFromScreen(screen), from: nil) } }

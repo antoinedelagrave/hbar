@@ -1,8 +1,8 @@
 import AppKit
 import HbarCore
 
-/// The App menu's About window and update check (HIG The menu bar > App menu: About first,
-/// on its own; app-wide items after Settings, in its group).
+/// The About window and update check, from the App menu and the menu bar icon's menu (HIG The
+/// menu bar > App menu: About first, on its own; app-wide items after Settings, in its group).
 @MainActor
 enum About {
     static let repository = URL(string: "https://github.com/antoinedelagrave/hbar")!
@@ -15,7 +15,7 @@ enum About {
         let credits = NSAttributedString(string: "github.com/antoinedelagrave/hbar", attributes: [
             .link: repository, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: centred,
         ])
-        NSApp.activate()
+        (NSApp as Activating).activate(ignoringOtherApps: true) // plain activate() is refused from the icon's menu
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Hbar",
             .applicationVersion: HbarCore.version,
@@ -45,6 +45,9 @@ enum About {
         guard !checking else { return }
         checking = true
         defer { checking = false }
+        // now, at the click: forcing it after the wait would steal the keys from whatever the
+        // person turned to meanwhile, and plain activate() is refused from the icon's menu
+        (NSApp as Activating).activate(ignoringOtherApps: true)
         let alert = NSAlert()
         do {
             var request = URLRequest(url: URL(string: "https://api.github.com/repos/antoinedelagrave/hbar/releases/latest")!, timeoutInterval: 15)
