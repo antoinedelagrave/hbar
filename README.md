@@ -33,7 +33,7 @@ open .build/Hbar.app
 ## Usage
 
 ### Menu bar app
-- Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight.
+- Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight. Close it with ⌘W or Esc (Esc first stops a repair, then closes the error box).
 - Type LaTeX expressions and watch the preview follow in display, inline, text or align mode on a transparent, white or coloured background.
 - Drag the equation into your slides, or copy and paste it.
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations are compatible.
