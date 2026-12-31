@@ -170,6 +170,27 @@ Each line: the class, where it hides, what guards it now.
   `mouseEntered:` never arrives and nothing fails; name the selector (`@objc(mouseEntered:)`).
   The squiggle's hover never opened the box, unseen because probes called `Model.hover`
   directly. Manual: the real pointer (a driven take or a person), not the model's entry point.
+- A view hidden from accessibility inside an AppKit container (`setAccessibilityElement(false)`
+  on an NSScrollView's ruler) can take its siblings with it: the scroll view then listed no
+  children, and VoiceOver lost both editors, unseen because the hiding was the fix for a
+  review finding (now: the ruler stays an element, and the scroll view lists only the text).
+  Manual: dump the AX tree of the changed views from a second process (the
+  demo driver's DRY run prints it) and diff it against the last release's.
+- Text-view changes that skip the delegate: under TextKit 2, undo, redo and marked text change
+  the storage without `textDidChange`, so a binding fed only from it went stale (since the
+  first commit); and an edit finished a turn later loses to a SwiftUI update in between that
+  writes the model's older text back. Manual: an off-screen probe of undo, redo, an update in
+  the same turn, and `setMarkedText`, reading the view and the model after each.
+- Two models of the same text that must agree: a count of lines kept beside TextKit's (U+0085
+  is a paragraph break to NSString, not to TextKit 2: every line number below one read one
+  too high, only once scrolled past it). Manual: compare against TextKit's own fragments, at
+  the top and scrolled to the end, with every separator.
+- Main-thread work proportional to the whole text on every keystroke (the gutter laid out from
+  the document's start: 159 ms at 8,000 lines). Manual: time a keystroke at 2,000 and 8,000
+  lines; the cost grows with what is visible, not with the length.
+- A SwiftUI removal transition drawn under its sibling: ZStack order holds during the
+  transition, so a fade-out behind an opaque card looks instant (`.zIndex`). Manual: capture
+  frames every 40 ms across the removal.
 - Docs: README to-dos the change completes, struck lines that contradict what shipped, open
   bug lines, GIF alt text against its frames, a demo GIF older than the UI it shows, private
   wording in public files, and after a removal or rename a grep of the old names over Sources
