@@ -16,6 +16,7 @@ __pycache__/
 
 # Internal working notes (design traces & end-user reports)
 /docs/DESIGN.md
+/docs/journal-2026.md
 /docs/reports/
 
 # Local copy of Apple's Human Interface Guidelines (HIG)
