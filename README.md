@@ -36,13 +36,13 @@ open .build/Hbar.app
 ### Menu bar app
 - Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight. Close it with ⌘W or Esc (Esc first stops a repair, then closes the error box).
 - Type LaTeX expressions and watch the preview follow in display, inline, text or align mode on a transparent, white or coloured background.
-- Drag the equation into your slides, or copy and paste it.
-- Reopen an equation to edit it: Open from Clipboard after copying it in Keynote, or drop a PDF on the window. LaTeXiT's equations are compatible.
+- Drag the equation into your slides, or copy and paste it, as a PDF or, for apps that take no PDF, a PNG.
+- Reopen an equation to edit it: Open from Clipboard after copying it in Keynote (a PDF one), or drop a PDF (or a PNG from Hbar) on the window. LaTeXiT's equations are compatible.
 - Customize your own preamble, and TeX compilation tool between pdflatex, lualatex or xelatex.
-- Select fonts by name in the settings (⌘,), for both text and math.
+- Select fonts by name in the settings (⌘,), for both text and math, and the equations' size.
 - Repair a source TeX rejects, with Apple Intelligence's local models (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
 
-**Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF (that is what makes it re-editable), so whoever receives it can read them.
+**Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF or PNG (that is what makes it re-editable), so whoever receives it can read them.
 
 **Reopening someone's equation compiles their preamble.** TeX therefore runs sandboxed: no network, and nothing read under `/Users`, `/Volumes` or the temporary folders (`/private/var/folders`) except fonts, `~/Library/texmf` and TeX's cache `~/Library/texlive`. A preamble that `\input`s your own files needs them in `~/Library/texmf/tex/latex/`. A reopened preamble is never saved as yours.
 
@@ -78,8 +78,7 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 
 ### Backend (functionality-based ideas)
 
-- Export to png/image format (see whether metadata can be carried with png).
-- Ship prebuilt binaries for quick installation.
+- SVG export (TeX Live's `dvisvgm --pdf` needs mutool, or Ghostscript older than 10.01).
 - Performance study (CPU usage, processes leaks, etc.).
 - Clear button + history.
 - Allow for external AI subscription pairing.

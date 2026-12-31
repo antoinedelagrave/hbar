@@ -357,16 +357,13 @@ final class Panel: NSPanel {
     }
 
     /// Esc is taken here, before the editors: an NSTextView spends it on word completion
-    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it,
-    /// nor while a field is edited (the font size), whose Esc puts the old value back: a second
-    /// Esc closes.
+    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it.
     override func sendEvent(_ event: NSEvent) {
-        endEditingOnClickOutside(event)
         if event.type == .leftMouseDown { onMouseDown(event) }
         let editor = firstResponder as? NSTextView
         if event.type == .keyDown, Int(event.keyCode) == kVK_Escape,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
-           !(editor?.hasMarkedText() ?? false), !(editor?.isFieldEditor ?? false) {
+           !(editor?.hasMarkedText() ?? false) {
             if !dismissFirst() { onClose() }
             return
         }
@@ -406,7 +403,20 @@ final class Model {
         didSet { if let repair, source != repair.fixed { self.repair = nil } }
     }
     var mode = Mode.display
-    var fontSize = 36.0
+    /// The size of new equations, a setting (Settings > Fonts).
+    var fontSize = (UserDefaults.standard.object(forKey: "fontSize") as? Double).flatMap { $0.isFinite ? min(max($0, 6), 144) : nil } ?? Model.defaultFontSize {
+        didSet {
+            // the size field writes back on every commit, focus loss included: an unchanged
+            // value must not drop a reopened equation's size
+            guard fontSize != oldValue else { return }
+            UserDefaults.standard.set(fontSize, forKey: "fontSize")
+            reopenedSize = nil // a chosen size applies at once, to the open equation too
+        }
+    }
+    static let defaultFontSize = 36.0
+    /// A reopened equation's own size, kept while it is open so it matches its slide; the
+    /// setting stays as it was.
+    var reopenedSize: Double?
     /// The preamble in the editor. Saved as the user's own unless it came from a reopened PDF.
     var preamble = Model.savedPreamble {
         didSet { if !preambleIsForeign { UserDefaults.standard.set(preamble, forKey: "preamble") } }
@@ -422,6 +432,10 @@ final class Model {
     var backgroundColour = UserDefaults.standard.data(forKey: "backgroundColour")
         .flatMap { try? JSONDecoder().decode(RGB.self, from: $0) } ?? .white {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(backgroundColour), forKey: "backgroundColour") }
+    }
+    /// What the drag and Copy hand over, kept across launches.
+    var format = ExportFormat(rawValue: UserDefaults.standard.string(forKey: "exportFormat") ?? "") ?? .pdf {
+        didSet { UserDefaults.standard.set(format.rawValue, forKey: "exportFormat") }
     }
     var pdf: Data?
     var error: String?
@@ -573,7 +587,7 @@ final class Model {
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
     /// (preamble, background, box heights) is not a setting.
-    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard }
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard && fontSize == Model.defaultFontSize }
 
     func resetSettings() {
         options = CompileOptions()
@@ -582,6 +596,7 @@ final class Model {
         usesAI = true
         showsInDock = true
         editorScheme = .standard
+        fontSize = Model.defaultFontSize
     }
     /// The editors' colours (General). Saved.
     var editorScheme = EditorScheme.named(UserDefaults.standard.string(forKey: "editorScheme")) {
@@ -679,7 +694,7 @@ final class Model {
     }
 
     var equation: Equation {
-        Equation(source: source, preamble: preamble, mode: mode, fontSize: fontSize, background: backgroundIsColour ? backgroundColour : nil)
+        Equation(source: source, preamble: preamble, mode: mode, fontSize: reopenedSize ?? fontSize, background: backgroundIsColour ? backgroundColour : nil)
     }
 
     /// What a render depends on: changing either re-renders. pdflatex cannot take fonts by
@@ -843,14 +858,20 @@ final class Model {
     }
 
     func copy() {
-        guard let pdf else { return }
+        guard let data = exported else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(pdf, forType: .pdf)
+        NSPasteboard.general.setData(data, forType: format == .pdf ? .pdf : .png)
     }
 
-    /// Reopen an equation from a PDF (pasted from Keynote, dropped from Finder). `load` and the
-    /// scan run off the main thread: the data is untrusted and can be large. `notFound` says
-    /// where the equation was looked for and what to do instead.
+    /// The rendered equation in the chosen format.
+    private var exported: Data? {
+        guard let pdf else { return nil }
+        return format == .pdf ? pdf : png(fromPDF: pdf)
+    }
+
+    /// Reopen an equation from a PDF (pasted from Keynote, dropped from Finder) or a dropped PNG
+    /// of ours. `load` and the scan run off the main thread: the data is untrusted and can be
+    /// large. `notFound` says where the equation was looked for and what to do instead.
     func open(notFound: String, _ load: @escaping @Sendable () -> Data?) async {
         openError = nil
         let eq = await Task.detached { load().flatMap { LaTeXiT.equation(inPDF: $0) } }.value
@@ -860,7 +881,7 @@ final class Model {
             preambleIsForeign = eq.preamble != Model.savedPreamble
             preamble = eq.preamble
         }
-        (source, mode, fontSize) = (eq.source, eq.mode, eq.fontSize)
+        (source, mode, reopenedSize) = (eq.source, eq.mode, eq.fontSize)
     }
 
     /// Back to the user's saved preamble after a reopened one.
@@ -879,13 +900,18 @@ final class Model {
         return try? Data(contentsOf: url)
     }
 
-    /// A file to drag out: Keynote and Finder take a PDF file more reliably than raw data.
+    /// A file to drag out: Keynote and Finder take a file more reliably than raw data.
     func dragItem() -> NSItemProvider {
-        guard let pdf else { return NSItemProvider() }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("equation.pdf")
-        try? pdf.write(to: url)
+        guard let data = exported else { return NSItemProvider() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("equation." + format.rawValue.lowercased())
+        try? data.write(to: url)
         return NSItemProvider(contentsOf: url) ?? NSItemProvider()
     }
+}
+
+/// The vector PDF, or a PNG for apps that take no PDF.
+enum ExportFormat: String, CaseIterable {
+    case pdf = "PDF", png = "PNG"
 }
 
 struct EditorView: View {
@@ -926,7 +952,7 @@ struct EditorView: View {
             .task(id: model.job) { await model.render(model.job) }
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = urls.first, url.isFileURL else { return false }
-                Task { await model.open(notFound: "That file holds no Hbar or LaTeXiT equation. Drop a PDF exported by one of them.") { Model.readDropped(url) } }
+                Task { await model.open(notFound: "That file holds no Hbar or LaTeXiT equation. Drop a PDF from either, or a PNG from Hbar.") { Model.readDropped(url) } }
                 return true
             }
     }
@@ -973,7 +999,8 @@ struct EditorView: View {
                 .buttonStyle(.plain)
                 Spacer()
                 Button("Open from Clipboard", systemImage: "doc.on.clipboard") {
-                    let data = NSPasteboard.general.data(forType: .pdf)
+                    // a PNG too: Hbar's own Copy PNG (public types only, never an app's private ones)
+                    let data = NSPasteboard.general.data(forType: .pdf) ?? NSPasteboard.general.data(forType: .png)
                     Task { await model.open(notFound: "The clipboard holds no Hbar or LaTeXiT equation. Copy one from your slides first.") { data } }
                 }
                 .help("Open the equation on the clipboard")
@@ -1043,17 +1070,37 @@ struct EditorView: View {
                 .animation(toggle, value: model.mode)
                 .padding(2)
                 .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
-                ValueStepper(label: "Font size", value: $model.fontSize, range: 6...144, step: 2, unit: "pt")
                 Spacer()
-                // what lands on the slide: its background, and the copy itself
+                // what lands on the slide: its format, its background, and the copy itself
                 HStack(spacing: Self.iconSpacing) {
+                    // one of a flat list in little room (HIG pop-up-buttons.md:11, :17), drawn as
+                    // the row's other cards: the system pop-up drew as a grey glass capsule
+                    Menu {
+                        Picker("Format", selection: $model.format) {
+                            ForEach(ExportFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(model.format.rawValue)
+                            Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
+                        }
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(Chip(selected: true))
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Format")
+                    .accessibilityValue(model.format.rawValue)
+                    .help("Format of the dragged and copied equation")
                     backgroundPicker
                     // symbols over text (HIG toolbars.md:42), the standard Copy one (icons.md:37) under
                     // its pre-macOS 15 name; the title stays as VoiceOver label
-                    Button("Copy PDF", systemImage: "doc.on.doc", action: model.copy)
+                    Button("Copy \(model.format.rawValue)", systemImage: "doc.on.doc", action: model.copy)
                         .keyboardShortcut("c", modifiers: [.command, .shift])
                         .disabled(model.pdf == nil)
-                        .help("Copy PDF (⇧⌘C)")
+                        .help("Copy \(model.format.rawValue) (⇧⌘C)")
                         .labelStyle(.iconOnly)
                         .buttonStyle(Chip(selected: true))
                 }
@@ -1104,7 +1151,7 @@ struct EditorView: View {
     private var preview: some View {
         // dark mode: a transparent page's ink drawn light on the dark card, colours kept on their
         // hue (HIG Dark Mode > Icons and images: adapt an asset that suits only one mode). On
-        // screen only: the copied and dragged PDF keep their colours. A coloured page shows as is.
+        // screen only: the copied and dragged equation keep their colours. A coloured page shows as is.
         let lightInk = scheme == .dark && !model.backgroundIsColour
         return ZStack {
             Color.clear.cardBackground(radius: 6)

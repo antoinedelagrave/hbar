@@ -506,6 +506,14 @@ struct SettingsView: View {
                     .font(Theme.note).foregroundStyle(Theme.textMuted)
             }
         }
+        // every engine: the size scales TeX's page
+        field("Size", symbol: "textformat.size") {
+            ValueStepper(label: "Font size", value: $model.fontSize, range: 6...144, step: 2, unit: "pt")
+        } status: {
+            if let size = model.reopenedSize {
+                Text("Reopened equation: \(size.formatted()) pt").font(Theme.note).foregroundStyle(Theme.textMuted)
+            }
+        }
     }
 
     /// The pane's one help button (HIG Buttons > Help buttons: the system's, at most one per
@@ -546,6 +554,7 @@ struct SettingsView: View {
         case .fonts: [
             ("Text font", "Any installed font. Needs lualatex or xelatex."),
             ("Math font", "Unticked: matches the text font (Libertinus Serif gets Libertinus Math).\nTicked: your pick, among fonts made for maths."),
+            ("Size", "The size of new equations. A reopened equation keeps its own until this changes."),
         ]
         case .intelligence: [
             ("Repair", "Off: Hbar shows no repair. Other apps keep Apple Intelligence."),
