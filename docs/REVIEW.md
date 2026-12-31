@@ -1,24 +1,32 @@
 # Reviewing a change
 
-How a change to Hbar is checked before it lands. Two rules hold it together:
+How a change to Hbar is checked before it lands. Three rules hold it together:
 
-1. `scripts/check.sh` passes first. It builds and tests with warnings as errors (the tests run
+1. Every change reaches `main` through a pull request: one feature per branch, pushed the day
+   it is written, merged once CI is green, its fresh review is done and, for a change under
+   `HbarApp/`, the maintainer has done its on-screen pass ("On screen"). The ruleset
+   (`.github/main-ruleset.json`) has no bypass, so a PR and green CI are required for releases
+   too; the review and the rest are kept by hand.
+2. `scripts/check.sh` passes first. It builds and tests with warnings as errors (the tests run
    TeX), builds the app with the Command Line Tools as the Homebrew cask does, and checks the
    signature and version. CI runs the build, the tests and the app build on GitHub; the checks
    written in `check.sh` itself (scan entries, the CPU-limit report) run only locally.
-2. Every accepted review finding leaves something behind: a regression test that fails on the
+3. Every accepted review finding leaves something behind: a regression test that fails on the
    old code, or a line under "Recurring classes". A class found a second time gets a check (a
    test or a line in `check.sh`), not a second line.
 
 ## Depth by path
 
-| Change touches | Why it is risky | Review |
+Every change gets one fresh review, whatever it touches (see Rounds). The table sets what that
+review adds.
+
+| Change touches | Why it is risky | The fresh review adds |
 | --- | --- | --- |
-| `HbarCore/Render.swift` (log, stamp), `Repair.swift`, `Explain.swift`, `Syntax.swift`, `LaTeXiT.swift`, any HbarCore file reading TeX's log | Scans text a preamble, a pasted source or a reopened PDF controls | Fresh review + hostile-input timing probe |
-| TeX's process in `Render.swift` (sandbox, limits, environment, flags) | The trust boundary | Fresh review + probe with the real binaries |
-| `HbarApp/` | Look and behaviour | `check.sh` + the UI line below; a short manual check beats a headless probe |
-| README, assets, docs | Stale or contradicting text | Read against what shipped |
-| A release | Everything at once | Whole tree + the release list |
+| `HbarCore/Render.swift` (log, stamp), `Repair.swift`, `Explain.swift`, `Syntax.swift`, `LaTeXiT.swift`, any HbarCore file reading TeX's log | Scans text a preamble, a pasted source or a reopened PDF controls | A hostile-input timing probe |
+| TeX's process in `Render.swift` (sandbox, limits, environment, flags) | The trust boundary | A probe with the real binaries |
+| `HbarApp/` | Look and behaviour | The "UI" line under Recurring classes; then the maintainer's on-screen pass |
+| README, assets, docs | Stale or contradicting text | A read against what shipped |
+| A release | Everything at once | A change of its own: its one review reads the diff since the last tag, at each touched row's depth; then the release list |
 
 ## Recurring classes
 
@@ -153,13 +161,37 @@ Each line: the class, where it hides, what guards it now.
 - Commits: one logical change each, a short subject, `Fixes: <12-char sha> ("subject")` when
   the bug came from a known commit.
 
+## On screen
+
+What headless checks cannot see, so a person judges it.
+
+Before building a visual change (a look, a layout, an animation): an options sheet. Every
+option rendered in the same state, side by side and labelled: pictures for a look, looping GIFs
+for motion (each loop ending at rest, at 1x beside an enlargement), with a measured number
+where size or timing is the question, and the HIG's reading of each. The maintainer picks; only
+the pick is built.
+
+The on-screen pass: before a change merges, the lines below that the change can affect; at a
+release, all of them, and every line under "Not seen on screen" in the project's private notes
+(not in git) is checked or moved to their known limits: none survives a tag.
+
+- The real pointer: hover, clicks, a drag out to another app (Keynote).
+- Real keys: the hotkey, Esc, ⌘W, `⌘,` (Settings), and typing in the editors.
+- Focus: switching apps with the panel or the settings open, pinned and not.
+- A 1x screen: hairlines, symbols and the squiggle crisp.
+- Light and dark appearance, Increase Contrast.
+- VoiceOver (⌘F5) on new controls; Reduce Motion on new animations.
+
 ## Release
 
+- The on-screen pass done in full (above) before the tag.
 - `Sources/HbarCore/Version.swift` bumped (the tap's `bump.sh` checks it against the tag).
 - Tags: `git tag` against `git ls-remote --tags origin`; a stray local tag goes public on the
   next `git push --tags`.
 - A GitHub Release, not only a tag: the in-app update check reads `releases/latest`.
-- Tag only a commit whose CI run is green: `gh run list --commit $(git rev-parse HEAD)` (the
+- Tag the release PR's commit on `main`, after it merges (`git switch main && git pull`
+  first; a squash or rebase merge leaves the branch's commit off `main`), and only once its CI
+  run is green: `gh run list --commit $(git rev-parse HEAD)` (the
   full sha; a short one matches nothing); wait for a run still going. The "app (Xcode 26)" job
   is the only check of the older toolchain users build with, and the cask ships from the tag.
 - The demo GIF retaken if the UI changed.
@@ -167,6 +199,8 @@ Each line: the class, where it hides, what guards it now.
   the `.icon` source with the hash recorded at the last compile; it does not read `Assets.car`
   or `AppIcon.icns`, so after an icon edit run `scripts/icon.sh` and look at the built app's
   icon.
+- After the tap's bump: a real `brew upgrade --cask hbar`; the app launches and
+  `xattr -r /Applications/Hbar.app | grep quarantine` prints nothing.
 
 ## Rounds
 
@@ -180,10 +214,10 @@ A change's verdict is decided before its code, so reviews end instead of repeati
    answer, or one worse than before, is fixed with a test that fails first; "no repair" or a rare
    degraded answer is a known limit, one line in the project doc, fixed only when the fix
    deletes code or is one line, or comes with the fix of a wrong answer.
-3. Fixes from a review get a second review only when they add code to a path the table above
-   marks for a fresh review, and that review covers the fixes' diff alone. Findings in the fixes
-   themselves mean the design is producing them: ask whether the code should exist before
-   patching again.
+3. Fixes from a review get a second review only when they add code to a path whose row above
+   adds a probe (untrusted scans, TeX's process), and that review covers the fixes' diff alone.
+   Findings in the fixes themselves mean the design is producing them: ask whether the code
+   should exist before patching again.
 
 ## Brief for a fresh reviewer (person or agent)
 
