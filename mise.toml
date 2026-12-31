@@ -1,0 +1,41 @@
+# Development tasks: `mise tasks` lists them, `mise run <task>` runs one.
+# No [tools]: Swift comes from Xcode or the Command Line Tools, the toolchain CI and the
+# Homebrew cask build with, and the tests need TeX and Libertinus (README, Development).
+
+[tasks.build]
+description = "Build everything, tests included, warnings as errors (CI's first step)"
+run = "swift build --build-tests -Xswiftc -warnings-as-errors"
+
+[tasks.test]
+description = "Run the tests (real TeX engines)"
+run = "swift test -Xswiftc -warnings-as-errors"
+
+[tasks.check]
+description = "The local gate: CI's checks plus the Command Line Tools app build"
+run = "scripts/check.sh"
+
+[tasks.app]
+description = "Build .build/Hbar.app with the Command Line Tools, as a Mac without Xcode does"
+# as check.sh: Xcode alone does not install the Command Line Tools
+run = '''
+clt=/Library/Developer/CommandLineTools
+if [ -x "$clt/usr/bin/swift" ]; then
+	DEVELOPER_DIR=$clt ./make-app.sh
+else
+	echo "mise run app: no Command Line Tools, the app is built with $(xcode-select -p) only" >&2
+	./make-app.sh
+fi
+'''
+
+[tasks.open]
+description = "Quit the running build, build the app, then open it"
+# open only brings a running copy forward, and the build replaces the bundle under it
+run = '''
+pkill -f "$PWD/.build/Hbar.app/Contents/MacOS/Hbar" || :
+mise run app
+open .build/Hbar.app
+'''
+
+[tasks.icon]
+description = "Compile the app icon after editing AppIcon.icon (needs Xcode)"
+run = "scripts/icon.sh"
