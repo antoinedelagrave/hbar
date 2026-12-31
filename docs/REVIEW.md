@@ -70,6 +70,12 @@ Each line: the class, where it hides, what guards it now.
   ours (TeX takes the last of two flags) needs a probe with the real binary.
 - Code that builds with Xcode only (SwiftUI macros such as `@State` need Xcode's plugin) breaks
   `brew install` on Command Line Tools Macs. Guard: `check.sh`, CI job "app (Xcode 26)".
+- An API that depends on the SDK guarded by `#if compiler(...)`: the Command Line Tools carry
+  several SDKs side by side and Swift 6.4 builds against a 26 SDK too. Guard on the module's
+  version, `#if canImport(FoundationModels, _version: 2)` (2 from the macOS 27 SDK on).
+  Manual: `DEVELOPER_DIR=/Library/Developer/CommandLineTools
+  SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk swift build` (with Xcode
+  selected, SDKROOT alone still builds against the 27 SDK and passes on the bug).
 - A Homebrew download's quarantine reaching the built app: the cask quarantines the sources
   before `make-app.sh` runs, and `cp` (even `-X`) puts it back on a copied source (the icon,
   0.4.0 and 0.6.0). Guard: `check.sh` quarantines the copy's sources and fails on any
