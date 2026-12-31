@@ -79,7 +79,6 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 ### Backend (functionality-based ideas)
 
 - SVG export (TeX Live's `dvisvgm --pdf` needs mutool, or Ghostscript older than 10.01).
-- Ship prebuilt binaries for quick installation.
 - Performance study (CPU usage, processes leaks, etc.).
 - Clear button + history.
 - Allow for external AI subscription pairing.
