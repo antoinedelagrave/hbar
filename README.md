@@ -74,8 +74,6 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 
 ### Frontend (following Apple's HIG)
 
-- Style of the descriptive italic texts in the center of the boxes.
-
 ### Backend (functionality-based ideas)
 
 - Review and update CI. (Need for Libertinus? Making sure CI stays efficient.)

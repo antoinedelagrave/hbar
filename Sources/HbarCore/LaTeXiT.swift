@@ -22,13 +22,15 @@ public enum LaTeXiT {
         return "<latexit sha1_base64=\"\(h)\">\(b)</latexit>"
     }
 
-    /// The equation embedded in a PDF, or nil. Scans the raw bytes, then the Flate streams one
-    /// at a time until a tag decodes: PDFKit's text extraction does not return the 1e-6-scaled
-    /// tag. The PDF is untrusted (pasted, dropped): bytes are searched before any String is
-    /// made, and inflating stops at `streamLimit` per stream and `totalLimit` overall. A PNG
-    /// from `png(fromPDF:of:)` reads here too: its tag sits uncompressed in the raw bytes.
+    /// The equation embedded in a PDF, or nil. Scans the raw bytes (the last valid tag: Hbar's
+    /// stamp appends its own uncompressed, after TeX's bytes), then the Flate streams one at a
+    /// time until one holds a tag (LaTeXiT compresses its content stream): PDFKit's text
+    /// extraction does not return the 1e-6-scaled tag. The PDF is untrusted (pasted, dropped):
+    /// bytes are searched before any String is made, and inflating stops at `streamLimit` per
+    /// stream and `totalLimit` overall. A PNG from `png(fromPDF:of:)` reads here too: its tag
+    /// sits uncompressed in the raw bytes.
     public static func equation(inPDF pdf: Data, streamLimit: Int = 16 << 20, totalLimit: Int = 128 << 20) -> Equation? {
-        if let eq = firstTag(in: pdf) { return eq }
+        if let eq = lastTag(in: pdf) { return eq }
         var left = totalLimit
         var i = pdf.startIndex
         while left > 0, let r = pdf.range(of: Data("stream".utf8), in: i..<pdf.endIndex) {
@@ -45,26 +47,31 @@ public enum LaTeXiT {
             var budget = cap
             let stream = inflate(pdf[(start + 1)..<end.lowerBound], budget: &budget)
             left -= cap - budget
-            if let stream, let eq = firstTag(in: stream) { return eq }
+            if let stream, let eq = lastTag(in: stream) { return eq }
         }
         return nil
     }
 
     private static let open = Data("<latexit sha1_base64=\"".utf8), close = Data("</latexit>".utf8)
 
-    /// The first `<latexit sha1_base64="H">B</latexit>` in `data` whose checksum and body decode.
-    static func firstTag(in data: Data) -> Equation? {
-        var i = data.startIndex
-        // closer first, then the last opener before it: each byte is read a bounded number of
-        // times (per opener up to the closer, a file of openers took minutes)
-        while let c = data.range(of: close, in: i..<data.endIndex) {
-            defer { i = c.upperBound }
-            guard let o = data.range(of: open, options: .backwards, in: i..<c.lowerBound) else { continue }
-            let inner = String(decoding: data[o.upperBound..<c.lowerBound], as: UTF8.self)
-            guard let q = inner.range(of: "\">") else { continue }
-            if let eq = decode(sha: String(inner[..<q.lowerBound]), b64: String(inner[q.upperBound...])) { return eq }
+    /// The last `<latexit sha1_base64="H">B</latexit>` in `data` whose checksum and body decode:
+    /// the stamp appends its tag after TeX's bytes and refuses a tag in what it writes after it,
+    /// so a tag a preamble wrote (`\pdfobj`, `\pdfpageattr`, ...) never wins.
+    static func lastTag(in data: Data) -> Equation? {
+        // from the end: a closer, the closer before it, then the last opener between the two,
+        // so each byte is read a bounded number of times (per opener up to the closer, a file
+        // of openers took minutes)
+        guard var c = data.range(of: close, options: .backwards) else { return nil }
+        while true {
+            let previous = data.range(of: close, options: .backwards, in: data.startIndex..<c.lowerBound)
+            if let o = data.range(of: open, options: .backwards, in: (previous?.upperBound ?? data.startIndex)..<c.lowerBound) {
+                let inner = String(decoding: data[o.upperBound..<c.lowerBound], as: UTF8.self)
+                if let q = inner.range(of: "\">"),
+                   let eq = decode(sha: String(inner[..<q.lowerBound]), b64: String(inner[q.upperBound...])) { return eq }
+            }
+            guard let previous else { return nil }
+            c = previous
         }
-        return nil
     }
 
     static func decode(sha: String, b64: String) -> Equation? {

@@ -388,12 +388,18 @@ private func texJob(_ source: String, timeout: Double,
 }
 
 /// The reader's scans stay linear: a file of tag openers, or of streams without an endstream,
-/// took minutes (each opener or stream searched to the end of the file).
+/// took minutes (each opener or stream searched to the end of the file). From the end, each
+/// closer looks back only to the closer before it: one opener before a file of closers would
+/// otherwise be searched for from every closer.
 @Test func readerScansAreLinear() {
-    let opener = Data("<latexit sha1_base64=\"".utf8)
-    let openers = Data("%PDF-1.4\n".utf8) + Data(repeatElement(opener, count: (256 << 10) / opener.count).joined()) + Data("</latexit>".utf8)
-    let streams = Data("%PDF-1.4\n".utf8) + Data(repeatElement(Data("stream\n".utf8), count: (1 << 20) / 7).joined())
-    for pdf in [openers, streams] {
+    let opener = Data("<latexit sha1_base64=\"".utf8), closer = Data("</latexit>".utf8)
+    let head = Data("%PDF-1.4\n".utf8)
+    let openers = head + Data(repeatElement(opener, count: (256 << 10) / opener.count).joined()) + closer
+    let streams = head + Data(repeatElement(Data("stream\n".utf8), count: (1 << 20) / 7).joined())
+    let closers = head + opener + Data(repeatElement(closer, count: (256 << 10) / closer.count).joined())
+    let pair = opener + Data("x\">y".utf8) + closer
+    let pairs = head + Data(repeatElement(pair, count: (256 << 10) / pair.count).joined())
+    for pdf in [openers, streams, closers, pairs] {
         let start = ContinuousClock.now
         #expect(LaTeXiT.equation(inPDF: pdf) == nil)
         #expect(ContinuousClock.now - start < .seconds(2))
@@ -518,6 +524,46 @@ private func pngChunks(_ png: Data) throws -> [(type: String, data: Data)] {
     let (tex, _) = try compile(Equation(source: "x", preamble: trailer).document, options: CompileOptions())
     let update = String(decoding: try stamp(tex, scale: 1, tag: "t").dropFirst(tex.count), as: UTF8.self)
     #expect(update.ranges(of: "trailer").count == 1)
+}
+
+/// A preamble plants another equation's valid tag in its PDF: the PDF reopened as the planted
+/// equation, since the reader took the first tag. The stamp's tag is appended last, so the
+/// reader takes the last valid one (pdfobj); stamp refuses a tag in the bytes it writes after
+/// its own (page dict, resources, trailer, copied from TeX). Needs pdflatex and lualatex.
+@Test func plantedTagIsNotReopened() throws {
+    let other = try LaTeXiT.tag(for: Equation(source: "NOT YOURS"))
+    let plant = { (line: String) in Equation.defaultPreamble + "\n" + line + "\n\\pdfcompresslevel=0\n" }
+    let eq = Equation(source: "x+y", preamble: plant("\\immediate\\pdfobj{(" + other + ")}"))
+    let pdf = try render(eq)
+    // the planted tag is really in the file, ahead of the stamp's (the last opener; never
+    // compared by bytes: a tag's plist orders its keys anew at each call)
+    let planted = try #require(pdf.range(of: Data(other.utf8)))
+    let own = try #require(pdf.range(of: Data("<latexit sha1_base64=".utf8), options: .backwards))
+    #expect(planted.upperBound <= own.lowerBound)
+    #expect(LaTeXiT.equation(inPDF: pdf)?.source == "x+y")
+    // copied after the stamp's tag: refused, by the guard and not by any other failure
+    func refused(_ line: String, _ options: CompileOptions = CompileOptions()) {
+        do {
+            let pdf = try render(Equation(source: "x+y", preamble: Equation.defaultPreamble + "\n" + line + "\n"), options: options)
+            Issue.record("\(line.prefix(24)): rendered, reopens as \(LaTeXiT.equation(inPDF: pdf)?.source ?? "nil")")
+        } catch let e as TeXError {
+            #expect(e.summary.contains("LaTeXiT tag"), "\(line.prefix(24)): \(e.summary)")
+        } catch { Issue.record("\(line.prefix(24)): \(error)") }
+    }
+    // the closer split by stamp's own trailer edit (it drops /Size and /Prev)
+    let split = other.replacingOccurrences(of: "</latexit>", with: "</latex/Size 1it>")
+    for line in ["\\pdfpageattr{/Planted (" + other + ")}", "\\pdfpageresources{/Planted (" + other + ")}",
+                 "\\pdftrailer{/Planted (" + other + ")}", "\\pdftrailer{/Planted (" + split + ")}"] {
+        refused(line)
+    }
+    // the same through LuaTeX's own primitives
+    var lua = CompileOptions()
+    lua.engine = .lualatex
+    for line in ["\\pdfvariable pageattr{/Planted (" + other + ")}", "\\pdfvariable pageresources{/Planted (" + other + ")}",
+                 "\\pdfextension trailer{/Planted (" + other + ")}",
+                 "\\pdfextension trailer{/Planted (" + other.replacingOccurrences(of: "</latexit>", with: "</latex/Prev 0it>") + ")}"] {
+        refused(line, lua)
+    }
 }
 
 /// stamp's scans stay linear on what a preamble writes into the PDF: a run of digits before

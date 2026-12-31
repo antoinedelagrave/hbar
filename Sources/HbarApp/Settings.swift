@@ -9,8 +9,8 @@ import SwiftUI
 extension NSApplication: Activating {}
 
 /// The settings window (HIG Settings > macOS): a toolbar of panes, titled after the visible
-/// pane, the last pane restored, minimise and zoom dimmed. Opened by ⌘,, the App menu and the
-/// panel's gear. Changes apply at once, so there is no Done.
+/// pane, the last pane restored, minimise and zoom dimmed. Opened by ⌘,, the App menu, the
+/// menu bar icon's menu and the panel's gear. Changes apply at once, so there is no Done.
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: Model

@@ -39,10 +39,12 @@ enum Theme {
     private static let errorRed = adaptive(light: 0xA51C30, dark: 0xE0707C)
 
     /// System font, in the macOS text styles (HIG Typography > Specifications): Body for the
-    /// UI and, in italic, for hints (regular weight: the HIG advises against Light), Subheadline
-    /// for status notes, Headline for section titles.
+    /// UI and for hints, Subheadline for status notes, Headline for section titles.
     static let ui = Font.body
-    static let hint = Font.body.italic()
+    static let hint = Font.body
+    /// The symbol over a hint in an empty box: a text style (HIG typography.md:40) in Regular, the
+    /// weight of the text under it (sf-symbols.md:46); the view adds the large symbol scale.
+    static let hintSymbol = Font.largeTitle
     /// Status under a setting (warnings, refusals): plain, smaller than the UI text.
     static let note = Font.subheadline
     static let section = Font.headline

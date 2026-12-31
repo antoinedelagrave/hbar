@@ -600,14 +600,21 @@ func stamp(_ pdf: Data, scale: Double, tag: String, background: RGB? = nil) thro
     var out = pdf
     out.append(Data("\n".utf8))
     var xref = "xref\n"
+    var afterTag = out.endIndex
     for (n, body) in objects {
         xref += "\(n) 1\n" + String(format: "%010d 00000 n \n", out.count)
         out.append("\(n) 0 obj\n\(body)\nendobj\n".data(using: .isoLatin1)!)
+        if n == post { afterTag = out.endIndex }
     }
     var dict = String(trailer.output.1)
     dict.replace(/\/(Size|Prev)\s+\d+/, with: "")
     let xrefAt = out.count
     out.append(Data("\(xref)trailer\n<< \(dict) /Size \(size + 4) /Prev \(trailer.output.2) >>\nstartxref\n\(xrefAt)\n%%EOF\n".utf8))
+    // the reader takes the last valid tag: none may follow ours. What follows is copied from TeX
+    // (page dict, resources, trailer), where a preamble writes (\pdfpageattr, \pdftrailer, also
+    // split by the edits above: `</latex/Size 1it>`); checked on the bytes written, after every
+    // edit. No real preamble writes a tag there.
+    if out[afterTag...].range(of: Data("</latexit>".utf8)) != nil { throw fail("a LaTeXiT tag in the page's dictionaries") }
     return out
 }
 

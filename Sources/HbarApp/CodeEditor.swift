@@ -57,8 +57,13 @@ struct CodeEditor: NSViewRepresentable {
         context.coordinator.scheme = scheme
         tv.textStorage?.delegate = context.coordinator
         tv.string = text
+        // line numbers (both editors): the scroll view's ruler, beside the text
+        scroll.verticalRulerView = LineNumbers(scroll: scroll, textView: tv)
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
         context.coordinator.watchClicks(on: tv)
         context.coordinator.watchScrolls(of: scroll)
+        context.coordinator.watchEdits(of: tv)
         context.coordinator.revealed = reveal
         return scroll
     }
@@ -180,6 +185,7 @@ struct CodeEditor: NSViewRepresentable {
             if let clicks { NSEvent.removeMonitor(clicks) }
             clicks = nil
             NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSTextStorage.didProcessEditingNotification, object: nil)
         }
 
         var onTintVisible: ((Bool) -> Void)?
@@ -226,6 +232,37 @@ struct CodeEditor: NSViewRepresentable {
 
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
+            edited(tv)
+        }
+
+        private var editPending = false
+
+        /// Edits of the text storage. An undo or redo changes the text without textDidChange
+        /// (TextKit 2), so the model kept the undone text: the edit is finished a turn later,
+        /// unless textDidChange came in between (it does for typing and replacements, where a
+        /// second pass would end a flash the replacement just started).
+        @MainActor func watchEdits(of tv: NSTextView) {
+            editedView = tv
+            NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)), name: NSTextStorage.didProcessEditingNotification, object: tv.textStorage)
+        }
+        private weak var editedView: NSTextView?
+
+        @MainActor @objc private func storageEdited(_ note: Notification) {
+            guard (note.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) == true else { return }
+            editPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, editPending, let tv = editedView else { return }
+                edited(tv)
+            }
+        }
+
+        @MainActor private func edited(_ tv: NSTextView) {
+            editPending = false
+            // a line added or removed
+            if let numbers = tv.enclosingScrollView?.verticalRulerView as? LineNumbers {
+                numbers.fit()
+                numbers.needsDisplay = true
+            }
             // typing over a flash ends it: its range no longer names the same text
             if let fade {
                 fade.cancel()
