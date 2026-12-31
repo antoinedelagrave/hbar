@@ -2,8 +2,10 @@ import AppKit
 
 /// Line numbers beside a code editor: the scroll view's vertical ruler, numbering logical lines
 /// (a wrapped line keeps one number) from TextKit 2's layout fragments, so the text view stays on
-/// TextKit 2 (the marks need it). Draws only the numbers, in the secondary label colour (HIG
-/// color.md:94): the card behind is the editor's.
+/// TextKit 2 (the marks need it). Draws only the numbers, in the tertiary label colour (HIG
+/// color.md:103, of lesser importance than a secondary label): the secondary one is the hints'
+/// placeholder grey and competed with the code. About 2:1 on the cards; Increase Contrast
+/// raises it to 4.4-5.3:1 (accessibility.md:31). The card behind is the editor's.
 final class LineNumbers: NSRulerView {
     private weak var textView: NSTextView?
     private let font = NSFont.monospacedDigitSystemFont(ofSize: Theme.code.pointSize, weight: .regular)
@@ -52,7 +54,7 @@ final class LineNumbers: NSRulerView {
         let text = tv.string
         let origin = convert(NSPoint.zero, from: tv).y + tv.textContainerOrigin.y
         let visible = convert(tv.visibleRect, from: tv)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
         /// On the line's baseline, whatever the editor's font: NSString draws its top at y.
         func number(_ n: Int, baseline: CGFloat) {
             let s = "\(n)" as NSString

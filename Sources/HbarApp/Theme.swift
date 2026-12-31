@@ -14,7 +14,9 @@ enum Theme {
     static let textMuted = Color(nsColor: .secondaryLabelColor)
     /// Hints standing in for empty content (HIG: "A placeholder string in a control or text view").
     static let placeholder = Color(nsColor: .placeholderTextColor)
-    /// Decoration only (grips, tracks, outlines), never text: too faint to read.
+    /// Decoration only (grips, tracks, outlines), never text: too faint to read. One exception
+    /// for its colour, tertiaryLabelColor: the editors' line numbers (LineNumbers), drawn beside
+    /// the text they number.
     static let textDim = Color(nsColor: .tertiaryLabelColor)
     static let selection = Color(nsColor: .selectedTextBackgroundColor)
     /// Under the pointer (Hover): the system fill for medium shapes, translucent, so it works
