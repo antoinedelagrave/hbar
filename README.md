@@ -52,9 +52,20 @@ open .build/Hbar.app
 ## Development
 ```bash
 swift test  # round trips under every engine, the sandbox, hostile PDFs
-swift build -Xswiftc -warnings-as-errors
+swift build --build-tests -Xswiftc -warnings-as-errors
 ```
 The tests run the real engines, so they need MacTeX (or BasicTeX plus `sudo tlmgr install preview lualatex-math`, as CI does) and the Libertinus fonts (`brew install --cask font-libertinus`). The app's interface is checked by hand.
+
+With [mise](https://mise.jdx.dev), `mise run <task>`:
+
+| Task | Does |
+|---|---|
+| `build` | builds everything, tests included, warnings as errors |
+| `test` | runs the tests |
+| `check` | the local gate (`scripts/check.sh`): CI's checks plus the Command Line Tools app build |
+| `app` | builds `.build/Hbar.app` with the Command Line Tools, as a Mac without Xcode does |
+| `open` | quits a running build, builds the app, then opens it |
+| `icon` | compiles the app icon (`scripts/icon.sh`, needs Xcode) |
 
 The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon`. After editing it, run `scripts/icon.sh` (needs Xcode) to compile what the build copies.
 
@@ -91,7 +102,7 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
   parse the font library.
 - Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
 - Ship prebuilt binaries for quick installation.
-- Include mise.toml for more systematic dev environment.
+- ~~Include mise.toml for more systematic dev environment.~~
 - ~~AI should point at the errors and suggest most probable fixes and the user selects.~~
 - ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
 - ~~Allow for "pinning" the app when opened, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
