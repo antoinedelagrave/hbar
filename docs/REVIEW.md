@@ -95,6 +95,11 @@ Each line: the class, where it hides, what guards it now.
   await resumes only when one ends (0.6.1's main CI: a poll saw TeX only after its 30 s
   timeout). Block on a `Thread`/semaphore instead. Manual: the test alone with
   `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --filter NAME` (a one-thread pool).
+- Bytes compared where only content is stable: a binary plist of a Swift dictionary (the
+  LaTeXiT tag) orders its keys by a seed each dictionary instance draws, so two calls of
+  `tag(for:)` in one process can differ (6 or 7 distinct byte strings in 2,000 calls). It
+  passed locally and on the PR, then failed on main (0.6.1). Compare decoded plists. Manual:
+  grep the tests for `tag(for:` next to `==`.
 - A Homebrew download's quarantine reaching the built app: the cask quarantines the sources
   before `make-app.sh` runs, and `cp` (even `-X`) puts it back on a copied source (the icon,
   0.4.0 and 0.6.0). Guard: `check.sh` quarantines the copy's sources and fails on any
