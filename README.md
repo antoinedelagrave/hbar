@@ -1,16 +1,17 @@
 # Hbar
 
-Write LaTeX in the menu bar with a custom preamble and efficient font handling. Get a vectorized equation to drag and drop into Keynote, PowerPoint, Word, etc.
+Write LaTeX in the menu bar with a custom preamble, efficient font handling and built-in Apple Intelligence fixes via [Foundation Models](https://developer.apple.com/documentation/foundationmodels). Get a vectorized equation to drag and drop into Keynote, PowerPoint, Word, etc.
 
 <img alt="Hbar is opened from the menu bar and pinned; a Libertinus line is added to its preamble, which folds back; an integral is typed with a slip, \farc, which the error box names and fixes; it is dragged onto a Keynote slide; an older equation is cut from the slide, reopened from the clipboard with its own preamble, switched to Libertinus with Use mine and dragged back next to the integral" src="assets/demo.gif">
 
-## Install
+## Installation
 
 ### Requirements
 
 - macOS 15.6 or later.
 - A TeX distribution ([MacTeX](https://tug.org/mactex/)).
 - Xcode 26 or later, or the Command Line Tools for Xcode 26 or later (`xcode-select --install`; an older version updates in Software Update): Hbar is compiled on your Mac. The oldest version tested is 26.6, which needs macOS 26.2; on macOS 15 (Xcode 26.3 at most) the build is untested.
+- Optional: Apple Intelligence, turned on in System Settings > Apple Intelligence & Siri (a Mac with M1 or later, macOS 26 or later), to repair LaTeX with Apple's model running on your Mac.
 
 > A TeX distribution can easily be installed through Homebrew using the command: `brew install --cask mactex-no-gui`.
 
@@ -35,6 +36,7 @@ open .build/Hbar.app
 
 ### Menu bar app
 - Open it with: ⌃⌥⌘L (change it in the settings), the menu bar icon, the Dock or Spotlight. Close it with ⌘W or Esc (Esc first stops a repair, then closes the error box).
+- Right-click or Control-click the menu bar icon for About Hbar, Settings, Check for Updates and Quit Hbar.
 - Type LaTeX expressions and watch the preview follow in display, inline, text or align mode on a transparent, white or coloured background.
 - Drag the equation into your slides, or copy and paste it, as a PDF or, for apps that take no PDF, a PNG (the Format menu above the preview).
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote (a PDF one), or drop a PDF (or a PNG from Hbar) on the window. LaTeXiT's equations are compatible.
@@ -77,9 +79,9 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 ### Backend (functionality-based ideas)
 
 - Review and update CI. (Need for Libertinus? Making sure CI stays efficient.)
-- SVG export (TeX Live's `dvisvgm --pdf` needs mutool, or Ghostscript older than 10.01).
 - Performance study (CPU usage, processes leaks, etc.).
 - Clear button + history.
+- SVG export (TeX Live's `dvisvgm --pdf` needs mutool, or Ghostscript older than 10.01).
 - Allow for external AI subscription pairing.
 - Review project's identity for more generality. E.g. change the logo to be more
   mathematical to make it relatable to mathematicians.
