@@ -71,8 +71,8 @@ public enum Repair {
     /// The on-device model's name as the system gives it ("AFM 3 Core Advanced" on this Mac,
     /// macOS 27); nil when the model cannot run, or before macOS 27, which has no name for it.
     public static var modelName: String? {
-        // `variant` is in the macOS 27 SDK, which Swift 6.4 ships with (as for samplingMode)
-        #if canImport(FoundationModels) && compiler(>=6.4)
+        // `variant` is in the macOS 27 SDK (FoundationModels 2; 1.5.2 in the 26.5 SDK)
+        #if canImport(FoundationModels, _version: 2)
         if #available(macOS 27, *), availability == .ready { return SystemLanguageModel.default.variant.displayName }
         #endif
         return nil
@@ -826,8 +826,9 @@ public enum Repair {
     @available(macOS 26, *)
     private static var greedy: GenerationOptions {
         // samplingMode arrived with the macOS 27 SDK (back-deployed to 26) and deprecates
-        // sampling; Swift 6.4 ships with that SDK. Keep sampling while 26 SDKs build Hbar.
-        #if compiler(>=6.4)
+        // sampling. The SDK decides, not the compiler: the CLT carry 26 and 27 SDKs side by
+        // side, and Swift 6.4 builds against either. Keep sampling while 26 SDKs build Hbar.
+        #if canImport(FoundationModels, _version: 2)
         GenerationOptions(samplingMode: .greedy)
         #else
         GenerationOptions(sampling: .greedy)

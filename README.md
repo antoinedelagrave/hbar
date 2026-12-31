@@ -8,8 +8,9 @@ Write LaTeX in the menu bar with a custom preamble and efficient font handling. 
 
 ### Requirements
 
-- macOS 14 or later.
+- macOS 15.6 or later.
 - A TeX distribution ([MacTeX](https://tug.org/mactex/)).
+- Xcode 26 or later, or the Command Line Tools for Xcode 26 or later (`xcode-select --install`; an older version updates in Software Update): Hbar is compiled on your Mac.
 
 > A TeX distribution can easily be installed through Homebrew using the command: `brew install --cask mactex-no-gui`.
 
@@ -73,51 +74,19 @@ The app icon is an Icon Composer document, `Sources/HbarApp/AppIcon/AppIcon.icon
 
 ### Frontend (following Apple's HIG)
 
-- ~~Redo the Dock icon with Icon Composer following Apple's conventions.~~
-- ~~In the AI settings pane, in the privacy line, add the link to the foundation models official documentation of apple.~~
-- ~~Borders must be thinner.~~
-- ~~Add colorscheme choices for the editor.~~
-- ~~Window "Repaired by Apple Intelligence" should not exist.~~
-- ~~When pasting the full environment, the window is too long *with* the preview of the fix in the repair box.~~
-- ~~Proper settings icon panes hovering (liquid glass).~~
-- ~~Mouse hovering animations on all buttons and functionalities.~~
-- ~~Make sure the settings gear icon is the correct one.~~
-- ~~Change settings' section formatting (done button being with the reset one at the bottom, the question mark icons are incredibly repetitive which is a sign of bad design).~~
-- ~~Use SF Symbols (the app) for the symbols and icons in the menu bar app.~~
-- ~~Priority on icons (add text only if truly necessary).~~
-- ~~Toggle animations for buttons.~~
-- ~~When opening the app: make both the input/output boxes unfold in an smooth, creamy and silky animated way (see the Wifi menubar item as a reference when we toggle "other networks").~~
-- ~~"Open from clipboard" button must be at the top.~~
-- ~~Verify what is the purpose of the "36pt" wheel... Not so sure we need it.~~
-- ~~In settings, use icons for settings items, e.g. (diagonal arrow for launch at login, the cmd symbol for the shortcut, updates, ...)~~
+- Style of the descriptive italic texts in the center of the boxes.
 
 ### Backend (functionality-based ideas)
 
+- Export to png/image format (see whether metadata can be carried with png).
+- Ship prebuilt binaries for quick installation.
+- Performance study (CPU usage, processes leaks, etc.).
 - Clear button + history.
 - Allow for external AI subscription pairing.
-- Export to png/image format (see whether metadata can be carried with png).
 - Review project's identity for more generality. E.g. change the logo to be more
   mathematical to make it relatable to mathematicians.
-- Performance study (CPU usage, processes leaks, etc.). Explore parallelism to
-  parse the font library.
-- Check the push/PR workflow (`.github/workflows/ci.yml`) still fits: no stale tasks or dependencies.
-- Ship prebuilt binaries for quick installation.
-- ~~Include mise.toml for more systematic dev environment.~~
-- ~~AI should point at the errors and suggest most probable fixes and the user selects.~~
-- ~~Embed a local LLM (most likely llama or even better if macOS 27: Apple's native Foundation Models) that fixes syntax errors in a pasted LaTeX expression. This one comes with an "AI" pane in the settings window.~~
-- ~~Allow for "pinning" the app when opened, i.e. it always stays on top of other windows (fetch the native macos pin icon).~~
-- ~~Add check for updates.~~
 
 ### Bugs (see ./docs/reports/)
-
-- ~~AI repair must be able to remove `begin{align}`/`end{align}` blocks.~~
-- ~~Toggle/untoggle multiple times the Dock icon option in settings shuts down the app.~~
-- ~~Settings pane initialization triggers an unwanted animation. Just on the first toggle. It resizes with a clanky animation.~~
-- ~~After quitting the settings pane, the main window must not be animated again.~~
-- ~~Dock icon: add an option to the general settings pane (kept on by default).~~
-- ~~Warnings during installation (B.G.).~~
-- ~~The default background color must be set to white. And, the default for these options is the transparent one.~~
-- ~~When closing the settings, the app must remain opened.~~
 
 ## Acknowledgements
 
