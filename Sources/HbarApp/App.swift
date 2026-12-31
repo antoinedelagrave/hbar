@@ -1202,8 +1202,10 @@ struct EditorView: View {
         // screen only: the copied and dragged equation keep their colours. A coloured page shows as is.
         let lightInk = scheme == .dark && !model.backgroundIsColour
         let image = model.pdf.flatMap { NSImage(data: $0) }
-        // a failed source keeps the preview empty: the error is in the editor
-        let showsHint = image == nil && model.error == nil
+        // leaves with the editor's hint, at the keystroke (a source of spaces too): waiting for the
+        // equation, it faded out over it, both centred. A failed source keeps the preview empty:
+        // the error is in the editor
+        let showsHint = image == nil && model.source.isEmpty
         return ZStack {
             Color.clear.cardBackground(radius: 6)
             if let image {
