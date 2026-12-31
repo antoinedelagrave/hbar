@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 @testable import HbarCore
+import ImageIO
 import Testing
 
 let fixture = URL(fileURLWithPath: #filePath)
@@ -412,6 +413,33 @@ private func texJob(_ source: String, timeout: Double,
     // the fill sits inside q/Q: TeX's ink stays black, it does not take the fill colour
     #expect(stride(from: 0, to: orange.count, by: 4).map { orange[$0] }.min()! < 40)
     #expect(throws: TeXError.self) { try render(Equation(source: "x", background: RGB(red: .nan, green: 0, blue: 0))) }
+}
+
+/// The PNG reopens like the PDF, at 2 pixels per point, on the PDF's background.
+@Test func pngRoundTrips() throws {
+    func corner(_ background: RGB?) throws -> (pixel: [UInt8], props: [CFString: Any]) {
+        let eq = Equation(source: "\\int_0^1 x^2\\,dx", fontSize: 24, background: background)
+        let pdf = try render(eq)
+        let data = try #require(png(fromPDF: pdf))
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let box = try #require(CGPDFDocument(CGDataProvider(data: pdf as CFData)!)?.page(at: 1)).getBoxRect(.mediaBox)
+        #expect(image.width == Int((box.width * 2).rounded(.up)))
+        var eqBack = try #require(LaTeXiT.equation(inPDF: data))
+        eqBack.background = background // not restored on reopen (a known limit), as from the PDF
+        #expect(eqBack == eq)
+        let ctx = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)) // bottom-left pixel
+        let pixel = Array(UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: 4))
+        return (pixel, CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:])
+    }
+    let clear = try corner(nil)
+    #expect(clear.pixel == [0, 0, 0, 0])
+    // not in Description: Keynote shows that as the image's alt text
+    #expect((clear.props[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGDescription] == nil)
+    let orange = try corner(RGB(red: 1, green: 0.5, blue: 0)).pixel
+    #expect(orange[0] == 255 && abs(Int(orange[1]) - 128) <= 2 && orange[2] == 0 && orange[3] == 255)
 }
 
 /// A preamble writes into the PDF that stamp parses (\pdfobj, uncompressed for stamp): a fake

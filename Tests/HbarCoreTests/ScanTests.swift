@@ -66,9 +66,12 @@ import Testing
                                                 source: (String(repeating: "\\ab", count: $0.count / 3) + $0).filter { !$0.isNewline }) }),
         ("reader", { _ = LaTeXiT.equation(inPDF: Data(("%PDF-1.4\n" + $0).utf8)) }),
         ("stamp", { _ = try? stamp(Data(minimalPDF($0).utf8), scale: 1, tag: "t") }),
+        ("png", { _ = png(fromPDF: Data(pagedPDF($0).utf8)) }),
     ]
     // the wrapper passes stamp's checks, so the scans behind them run
     #expect((try? stamp(Data(minimalPDF("x").utf8), scale: 1, tag: "t")) != nil)
+    // and png's: CGPDF finds the page, so the drawing and the tag scan run
+    #expect(png(fromPDF: Data(pagedPDF("x").utf8)) != nil)
     // runs of one piece, then " x" (something that does not match)
     let pieces = [" ", "\t", "\n", "1", "a", "x\u{301}", "\u{301}", "[", "{", "(", "\\", "~", "%", "$", "_", "^", "&", "`",
                   "\\begin{", "\\begin{equation} x ", "\\end{equation}", "\\begin{aligned}", "\\text{", "\\\\",
@@ -120,4 +123,11 @@ import Testing
 private func minimalPDF(_ run: String) -> String {
     "%PDF-1.4\n\(run)\n1 0 obj\n<< /Type /Page /Resources 2 0 R /MediaBox [0 0 1 1] \(run) >>\nendobj\n"
         + "2 0 obj\n<< >>\nendobj\ntrailer\n<< /Size 3 >>\nstartxref\n0\n%%EOF\n"
+}
+
+/// A PDF whose page CGPDF opens, with `run` as its content stream.
+private func pagedPDF(_ run: String) -> String {
+    "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        + "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 1 1] /Contents 4 0 R >>\nendobj\n"
+        + "4 0 obj\n<< /Length \(run.utf8.count) >>\nstream\n\(run)\nendstream\nendobj\ntrailer\n<< /Size 5 /Root 1 0 R >>\n%%EOF\n"
 }
