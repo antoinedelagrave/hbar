@@ -450,7 +450,11 @@ private func texJob(_ source: String, timeout: Double,
         let texts = chunks.filter { ["tEXt", "iTXt", "zTXt"].contains($0.type) }
         // keyword, NUL, not compressed, method 0, no language, no translated keyword, the tag
         #expect(texts.map(\.type) == ["iTXt"])
-        #expect(texts.first?.data == Data("hbar".utf8) + [0, 0, 0, 0, 0] + Data(try LaTeXiT.tag(for: eq).utf8))
+        let text = try #require(texts.first?.data)
+        #expect(text.prefix(9) == Data("hbar".utf8) + [0, 0, 0, 0, 0])
+        // the render's tag, compared by content: its bytes are not stable (key order)
+        let written = try #require(tagPlist(Data(text.dropFirst(9))))
+        #expect(written == (try #require(tagPlist(Data(try LaTeXiT.tag(for: eq).utf8)))))
         // bottom-left and top-right pixels
         let corners = try [(0, 0), (image.width - 1, image.height - 1)].map { x, y in
             let ctx = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -472,6 +476,16 @@ private func texJob(_ source: String, timeout: Double,
         + "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 16383 10] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n"
     let capped = try #require(png(fromPDF: Data(wide.utf8), of: Equation(source: "x")))
     #expect(CGImageSourceCreateImageAtIndex(try #require(CGImageSourceCreateWithData(capped as CFData, nil)), 0, nil)?.width == 8192)
+}
+
+/// A tag's plist. Its bytes differ from one call of `tag(for:)` to the next, in one process:
+/// Swift orders each dictionary's keys by a seed of its own, and the binary plist follows.
+private func tagPlist(_ tag: Data) -> NSDictionary? {
+    guard let b64 = String(decoding: tag, as: UTF8.self).firstMatch(of: /">([^<]*)<\/latexit>/)?.1,
+          let raw = Data(base64Encoded: String(b64)), raw.count > 4 else { return nil }
+    var budget = 1 << 20
+    guard let body = LaTeXiT.inflate(raw.dropFirst(4), budget: &budget) else { return nil }
+    return try? PropertyListSerialization.propertyList(from: body, format: nil) as? NSDictionary
 }
 
 /// A PNG's chunks as (type, data), each one's CRC checked.
