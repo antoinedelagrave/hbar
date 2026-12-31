@@ -39,7 +39,7 @@ open .build/Hbar.app
 - Drag the equation into your slides, or copy and paste it, as a PDF or, for apps that take no PDF, a PNG.
 - Reopen an equation to edit it: Open from Clipboard after copying it in Keynote (a PDF one), or drop a PDF (or a PNG from Hbar) on the window. LaTeXiT's equations are compatible.
 - Customize your own preamble, and TeX compilation tool between pdflatex, lualatex or xelatex.
-- Select fonts by name in the settings (⌘,), for both text and math.
+- Select fonts by name in the settings (⌘,), for both text and math, and the equations' size.
 - Repair a source TeX rejects, with Apple Intelligence's local models (macOS 26 or later): check the fix, then Accept or Revert. `hbar repair` does the same in a terminal.
 
 **Every equation carries its source.** The LaTeX and the whole preamble travel inside the PDF or PNG (that is what makes it re-editable), so whoever receives it can read them.

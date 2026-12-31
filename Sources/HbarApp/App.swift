@@ -357,16 +357,13 @@ final class Panel: NSPanel {
     }
 
     /// Esc is taken here, before the editors: an NSTextView spends it on word completion
-    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it,
-    /// nor while a field is edited (the font size), whose Esc puts the old value back: a second
-    /// Esc closes.
+    /// (⌥Esc still completes). Not while an input method is composing, which cancels with it.
     override func sendEvent(_ event: NSEvent) {
-        endEditingOnClickOutside(event)
         if event.type == .leftMouseDown { onMouseDown(event) }
         let editor = firstResponder as? NSTextView
         if event.type == .keyDown, Int(event.keyCode) == kVK_Escape,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
-           !(editor?.hasMarkedText() ?? false), !(editor?.isFieldEditor ?? false) {
+           !(editor?.hasMarkedText() ?? false) {
             if !dismissFirst() { onClose() }
             return
         }
@@ -406,7 +403,20 @@ final class Model {
         didSet { if let repair, source != repair.fixed { self.repair = nil } }
     }
     var mode = Mode.display
-    var fontSize = 36.0
+    /// The size of new equations, a setting (Settings > Fonts).
+    var fontSize = (UserDefaults.standard.object(forKey: "fontSize") as? Double).flatMap { $0.isFinite ? min(max($0, 6), 144) : nil } ?? Model.defaultFontSize {
+        didSet {
+            // the size field writes back on every commit, focus loss included: an unchanged
+            // value must not drop a reopened equation's size
+            guard fontSize != oldValue else { return }
+            UserDefaults.standard.set(fontSize, forKey: "fontSize")
+            reopenedSize = nil // a chosen size applies at once, to the open equation too
+        }
+    }
+    static let defaultFontSize = 36.0
+    /// A reopened equation's own size, kept while it is open so it matches its slide; the
+    /// setting stays as it was.
+    var reopenedSize: Double?
     /// The preamble in the editor. Saved as the user's own unless it came from a reopened PDF.
     var preamble = Model.savedPreamble {
         didSet { if !preambleIsForeign { UserDefaults.standard.set(preamble, forKey: "preamble") } }
@@ -577,7 +587,7 @@ final class Model {
     @ObservationIgnored var onOpenSettings: () -> Void = {}
     /// Everything the settings window sets is at its default. The editor's own state
     /// (preamble, background, box heights) is not a setting.
-    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard }
+    var settingsAreDefault: Bool { options == CompileOptions() && shortcut == .standard && !opensAtLogin && usesAI && showsInDock && editorScheme == .standard && fontSize == Model.defaultFontSize }
 
     func resetSettings() {
         options = CompileOptions()
@@ -586,6 +596,7 @@ final class Model {
         usesAI = true
         showsInDock = true
         editorScheme = .standard
+        fontSize = Model.defaultFontSize
     }
     /// The editors' colours (General). Saved.
     var editorScheme = EditorScheme.named(UserDefaults.standard.string(forKey: "editorScheme")) {
@@ -683,7 +694,7 @@ final class Model {
     }
 
     var equation: Equation {
-        Equation(source: source, preamble: preamble, mode: mode, fontSize: fontSize, background: backgroundIsColour ? backgroundColour : nil)
+        Equation(source: source, preamble: preamble, mode: mode, fontSize: reopenedSize ?? fontSize, background: backgroundIsColour ? backgroundColour : nil)
     }
 
     /// What a render depends on: changing either re-renders. pdflatex cannot take fonts by
@@ -870,7 +881,7 @@ final class Model {
             preambleIsForeign = eq.preamble != Model.savedPreamble
             preamble = eq.preamble
         }
-        (source, mode, fontSize) = (eq.source, eq.mode, eq.fontSize)
+        (source, mode, reopenedSize) = (eq.source, eq.mode, eq.fontSize)
     }
 
     /// Back to the user's saved preamble after a reopened one.
@@ -1059,7 +1070,6 @@ struct EditorView: View {
                 .animation(toggle, value: model.mode)
                 .padding(2)
                 .background(Theme.textDim.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
-                ValueStepper(label: "Font size", value: $model.fontSize, range: 6...144, step: 2, unit: "pt")
                 Spacer()
                 // what lands on the slide: its format, its background, and the copy itself
                 HStack(spacing: Self.iconSpacing) {
