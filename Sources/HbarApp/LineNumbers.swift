@@ -24,15 +24,16 @@ final class LineNumbers: NSRulerView {
 
     override func mouseDown(with _: NSEvent) {}
 
-    /// Paragraph breaks before `end` (UTF-16 offset), as TextKit splits paragraphs: LF, CR, CRLF
-    /// (one break), U+0085, U+2029.
+    /// Paragraph breaks before `end` (UTF-16 offset), as TextKit 2 splits paragraphs: LF, CR,
+    /// CRLF (one break), U+2029. Not U+0085: NSString breaks a paragraph there, TextKit 2 does
+    /// not, and every number below it read one too high.
     static func breaks(in text: String, before end: Int) -> Int {
         var n = 0, i = 0, cr = false
         for u in text.utf16 {
             guard i < end else { break }
             switch u {
             case 10: if !cr { n += 1 }
-            case 13, 0x85, 0x2029: n += 1
+            case 13, 0x2029: n += 1
             default: break
             }
             cr = u == 13
@@ -86,7 +87,7 @@ final class LineNumbers: NSRulerView {
         }
         let length = text.utf16.count
         if length == 0 {
-            number(1, baseline: origin + font.ascender)
+            number(1, baseline: origin + (tv.font ?? font).ascender) // where typing puts the first line
         } else if lastEnd == length, let y = emptyLast {
             number(line, baseline: y)
         }
