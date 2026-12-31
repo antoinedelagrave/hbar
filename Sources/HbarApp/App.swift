@@ -1000,8 +1000,8 @@ struct EditorView: View {
 
     /// The hint says what the mode does, so the four buttons are not cryptic; the example sits
     /// on its own line so wrapping never splits it.
-    private var modeHint: String {
-        switch model.mode {
+    private func modeHint(_ mode: Mode) -> String {
+        switch mode {
         case .display: "Display: an equation on its own line,\nfull-size fractions, limits above and below."
         case .inline: "Inline: maths inside a sentence,\nsmall fractions, limits on the side."
         case .text: "Text: words, with $...$ around the maths."
@@ -1086,7 +1086,16 @@ struct EditorView: View {
                        onTintHover: { model.hover(token: $0) }, onTintVisible: { model.errorVisible($0) },
                        onScroll: { model.closeBox() }, reveal: model.revealRequest, onEdit: { model.closeBox() },
                        scheme: model.editorScheme)
-                .overlay { if model.source.isEmpty { hint(modeHint) } }
+                .overlay {
+                    // fades only when the source empties or fills, not when the panel opens
+                    ZStack {
+                        if model.source.isEmpty {
+                            hint(modeHint(model.mode), symbol: "curlybraces", sizedFor: Mode.allCases.map(modeHint))
+                                .transition(Motion.fade)
+                        }
+                    }
+                    .animation(Motion.fadeIn, value: model.source.isEmpty)
+                }
                 .card(model.editorScheme)
                 .frame(height: sourceHeight)
                 .overlay(alignment: .bottom) { ResizeGrip(height: $sourceHeight) }
@@ -1192,28 +1201,58 @@ struct EditorView: View {
         // hue (HIG Dark Mode > Icons and images: adapt an asset that suits only one mode). On
         // screen only: the copied and dragged equation keep their colours. A coloured page shows as is.
         let lightInk = scheme == .dark && !model.backgroundIsColour
+        let image = model.pdf.flatMap { NSImage(data: $0) }
+        // a failed source keeps the preview empty: the error is in the editor
+        let showsHint = image == nil && model.error == nil
         return ZStack {
             Color.clear.cardBackground(radius: 6)
-            if let pdf = model.pdf, let image = NSImage(data: pdf) {
+            if let image {
                 let equation = Image(nsImage: image).resizable().scaledToFit()
                 Group {
                     if lightInk { equation.colorInvert().hueRotation(.degrees(180)) } else { equation }
                 }
                 .padding(8)
                 .onDrag { model.dragItem() }
-            } else if model.error == nil {
-                // a failed source keeps the preview empty: the error is in the editor
-                hint("The equation appears here. Drag it into your slides")
+                .transition(.identity) // the equation shows at once; only the hint fades
+            } else if showsHint {
+                hint("Drag the equation into your slides.", symbol: "function")
+                    .transition(Motion.fade)
+                    .zIndex(1) // else its fade-out is drawn under the opaque card
             }
         }
+        .animation(Motion.fadeIn, value: showsHint)
         .frame(height: previewHeight)
         .overlay(alignment: .topTrailing) { if model.indicatorShown { IssueIndicator(model: model).padding(6) } }
         .overlay(alignment: .bottom) { ResizeGrip(height: $previewHeight) }
     }
 
-    private func hint(_ s: String) -> some View {
-        Text(s).font(Theme.hint).foregroundStyle(Theme.placeholder)
-            .multilineTextAlignment(.center).padding(.horizontal, 16).allowsHitTesting(false)
+    /// An empty box: a symbol over the sentence, the sentence left out when the box is too short
+    /// for both with 8 pt to spare above and below (boxes shrink to 60 pt). `sizedFor`: every
+    /// text the box can hold, so the choice is the same for each and a mode switch never adds
+    /// or removes the sentence.
+    private func hint(_ s: String, symbol: String, sizedFor all: [String] = []) -> some View {
+        // a new text (a mode switch) fades out the old one, then fades in
+        let text = ZStack {
+            Text(s).font(Theme.hint).foregroundStyle(Theme.placeholder)
+                .id(s)
+                .transition(Motion.fadeAfter)
+        }
+        .animation(Motion.fadeIn, value: s)
+        // the text's colour (color.md:92, placeholder): hierarchy by size only
+        let image = Image(systemName: symbol).font(Theme.hintSymbol).imageScale(.large).foregroundStyle(Theme.placeholder)
+        return ViewThatFits(in: .vertical) {
+            VStack(spacing: 8) {
+                image.accessibilityHidden(true)
+                ZStack {
+                    ForEach(all.indices, id: \.self) { Text(all[$0]).font(Theme.hint).hidden() }
+                        .accessibilityHidden(true)
+                    text
+                }
+            }
+            .padding(.vertical, 8)
+            image.accessibilityLabel(s) // the sentence still reaches VoiceOver
+        }
+        .multilineTextAlignment(.center).padding(.horizontal, 16).allowsHitTesting(false)
     }
 }
 
@@ -1318,6 +1357,18 @@ enum Motion {
     static let toggle = Animation.snappy(duration: 0.2)
     /// A colour fade, kept under Reduce Motion: nothing moves.
     static let hover = Animation.easeOut(duration: 0.15)
+    /// Hints coming and going, kept under Reduce Motion: a fade replaces motion there (HIG
+    /// accessibility.md:100). In over 0.15 s, out over 0.1 s.
+    static let fadeIn = Animation.easeOut(duration: 0.15)
+    static let fadeOutDuration = 0.1
+    static let fadeOut = Animation.easeIn(duration: fadeOutDuration)
+    // computed: AnyTransition is not Sendable, so it cannot be a shared stored constant
+    static var fade: AnyTransition { .asymmetric(insertion: .opacity.animation(fadeIn), removal: .opacity.animation(fadeOut)) }
+    /// A hint replaced by another (a mode switch): the new one waits for the old to fade out,
+    /// so the two never overlap.
+    static var fadeAfter: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(fadeIn.delay(fadeOutDuration)), removal: .opacity.animation(fadeOut))
+    }
     static let unfoldDuration = 0.3
     static let curve = [0.4, 0.0, 0.2, 1.0]
     static let unfold = Animation.timingCurve(curve[0], curve[1], curve[2], curve[3], duration: unfoldDuration)
